@@ -217,6 +217,6 @@ jobs:
         if (!(Test-Path "dist/otzaria-$env:VERSION-windows.exe" -PathType Leaf)) { throw 'Installer missing' }
     - uses: actions/upload-artifact@v7.0.2
       with:
-        name: otzaria-${{ env.VERSION }}-windows
+        name: otzaria-windows-x64
         path: dist/otzaria-${{ env.VERSION }}-windows.exe
         if-no-files-found: error
