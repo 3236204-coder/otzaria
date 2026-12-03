@@ -1,6 +1,9 @@
 name: בניית מתקין אוצריא ל-Windows
-run-name: Otzaria ${{ inputs.version }} · Windows x64
+run-name: Otzaria ${{ inputs.version || '0.9.98.4' }} · Windows x64
 'on':
+  schedule:
+    - cron: '0 4 * * *'
+      timezone: Asia/Jerusalem
   workflow_dispatch:
     inputs:
       version:
@@ -17,7 +20,7 @@ jobs:
       VC_REDIST_URL: https://download.visualstudio.microsoft.com/download/pr/ebdab8e5-1d7b-4d9f-a11b-cbb1720c3b12/843068991DAAA1F73AD9F6239BCE4D0F6A07A51F18C37EA2A867E9BECA71295C/VC_redist.x64.exe
       VC_REDIST_SHA256: 843068991DAAA1F73AD9F6239BCE4D0F6A07A51F18C37EA2A867E9BECA71295C
       VC_REDIST_MIN_VERSION: 14.51.36247.0
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ inputs.version || '0.9.98.4' }}
     steps:
     - name: Validate version
       run: |-
@@ -214,6 +217,6 @@ jobs:
         if (!(Test-Path "dist/otzaria-$env:VERSION-windows.exe" -PathType Leaf)) { throw 'Installer missing' }
     - uses: actions/upload-artifact@v7.0.2
       with:
-        name: otzaria-${{ inputs.version }}-windows
-        path: dist/otzaria-${{ inputs.version }}-windows.exe
+        name: otzaria-${{ env.VERSION }}-windows
+        path: dist/otzaria-${{ env.VERSION }}-windows.exe
         if-no-files-found: error
