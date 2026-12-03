@@ -202,10 +202,10 @@ jobs:
     - name: Download bundled plugins for installers
       shell: pwsh
       run: .\installer\download_bundled_plugins.ps1 -Platform windows
+    - name: Prepare installer artwork
+      run: pwsh -NoProfile -File ./tool/release/fetch_assistant_art.ps1
     - name: Compile regular installer
       run: |-
-        & ./tool/release/fetch_assistant_art.ps1
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $directory = New-Item -Type Directory -Path dist
         $script = Get-Content installer/otzaria.iss -Raw
         $pattern = '(?m)^#define MyAppVersion "[^"]+"'
