@@ -1,0 +1,44 @@
+name: Publish latest Windows installer
+on:
+  workflow_run:
+    workflows: ["בניית מתקין אוצריא ל-Windows"]
+    branches: [dev]
+    types: [completed]
+  push:
+    branches: [dev]
+    paths: [.github/workflows/publish-personal-windows.yml]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: personal-windows-download
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: personal-windows-latest
+    steps:
+      - name: Publish the most recent successful build
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$REPO/actions/workflows/build-windows-personal.yml/runs?branch=dev&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          test -n "$run"
+          artifact=$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "otzaria-windows-x64" and (.expired | not)) | .id')
+          test -n "$artifact"
+          gh api "repos/$REPO/actions/artifacts/$artifact/zip" > otzaria-windows-x64.zip
+          unzip -tq otzaria-windows-x64.zip
+          unzip -Z1 otzaria-windows-x64.zip | grep -Ex 'otzaria-[0-9.]+-windows\.exe'
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" otzaria-windows-x64.zip --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" otzaria-windows-x64.zip --repo "$REPO" --target dev --prerelease --latest=false --title "אוצריא ל-Windows — הבנייה האחרונה" --notes "המתקין מתעדכן אחרי בנייה ידנית או יומית מוצלחת."
+          fi
