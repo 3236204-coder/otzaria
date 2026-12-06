@@ -14,7 +14,57 @@ run-name: Otzaria ${{ inputs.version || '0.9.98.4' }} · Windows x64
 permissions:
   contents: read
 jobs:
+  sync_dev:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: sync-personal-dev
+      cancel-in-progress: false
+    outputs:
+      commit: ${{ steps.sync.outputs.commit }}
+    steps:
+    - name: Sync official source into the fork, preserving its workflows
+      id: sync
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        fork="repos/$REPO"
+        source="repos/Otzaria/otzaria"
+        for attempt in 1 2 3; do
+          before=$(gh api "$fork/git/ref/heads/dev" --jq .object.sha)
+          upstream=$(gh api "$source/git/ref/heads/dev" --jq .object.sha)
+          upstream_tree=$(gh api "$source/git/commits/$upstream" --jq .tree.sha)
+          fork_tree=$(gh api "$fork/git/commits/$before" --jq .tree.sha)
+          workflows=$(gh api "$fork/contents/.github?ref=$before" --jq '.[] | select(.name == "workflows" and .type == "dir") | .sha')
+          test -n "$workflows"
+          # Reuse Git objects; no working copy or source code execution in the write-enabled job.
+          tree=$(jq -n --arg base "$upstream_tree" --arg keep "$workflows" \
+            '{base_tree:$base,tree:[{path:".github/workflows",type:"tree",mode:"040000",sha:$keep}]}' |
+            gh api -X POST "$fork/git/trees" --input - --jq .sha)
+          commit=$before
+          if [[ "$tree" != "$fork_tree" ]] || [[ "$(gh api "$fork/compare/$upstream...$before" --jq .behind_by)" != 0 ]]; then
+            commit=$(jq -n --arg tree "$tree" --arg old "$before" --arg src "$upstream" \
+              '{tree:$tree,parents:[$old,$src],message:("Sync official Otzaria dev at "+$src)}' |
+              gh api -X POST "$fork/git/commits" --input - --jq .sha)
+            if ! gh api -X PATCH "$fork/git/refs/heads/dev" -f sha="$commit" -F force=false --silent; then
+              # Retry only if another writer advanced dev.
+              [[ "$(gh api "$fork/git/ref/heads/dev" --jq .object.sha)" != "$before" ]] || exit 1
+              continue
+            fi
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Official source: $upstream · Fork build: $commit" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        done
+        echo "::error::dev changed during synchronization; no changes were forced."
+        exit 1
   windows:
+    needs: sync_dev
     runs-on: windows-2025
     env:
       VC_REDIST_URL: https://download.visualstudio.microsoft.com/download/pr/ebdab8e5-1d7b-4d9f-a11b-cbb1720c3b12/843068991DAAA1F73AD9F6239BCE4D0F6A07A51F18C37EA2A867E9BECA71295C/VC_redist.x64.exe
@@ -33,8 +83,7 @@ jobs:
         "BUILD_NUMBER=$code" >> $env:GITHUB_ENV
     - uses: actions/checkout@v7.0.1
       with:
-        repository: Otzaria/otzaria
-        ref: dev
+        ref: ${{ needs.sync_dev.outputs.commit }}
         persist-credentials: false
     - name: Set up Flutter
       uses: ./.github/actions/setup-flutter

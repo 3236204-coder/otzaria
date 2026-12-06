@@ -1,4 +1,5 @@
 import 'package:otzaria/widgets/layout/chrome_auto_hide.dart';
+import 'package:otzaria/book_common/utils/reading_font_size.dart';
 import 'package:otzaria/text_book/view/reader_export_actions.dart';
 import 'package:otzaria/text_book/view/reader_print_actions.dart';
 import 'package:otzaria/text_book/view/reader_shamor_zachor_actions.dart';
@@ -394,24 +395,14 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
     // שמירת הגדרות נוכחיות כדי לזהות שינויים
     final settingsBloc = context.read<SettingsBloc>();
     final textBookBloc = context.read<TextBookBloc>();
-    double previousFontSize = settingsBloc.state.fontSize;
     String previousFontFamily = settingsBloc.state.fontFamily;
     SettingsState previousSettingsState = settingsBloc.state;
 
     _settingsSub = settingsBloc.stream.listen((state) {
       _sidebarWidth.value = state.sidebarWidth;
 
-      // אם גודל הגופן השתנה, עדכן אותו מיידית
-      if (state.fontSize != previousFontSize) {
-        previousFontSize = state.fontSize;
-
-        if (!mounted) return;
-
-        // נשלח תמיד, גם אם הבלוק עדיין בטעינה: _onUpdateFontSize ישמור את
-        // הערך כ-pending ויחיל אותו במעבר ל-Loaded. כך לא נאבד שינוי גופן
-        // שמגיע מההגדרות לפני שתוכן הספר סיים להיטען (מרוץ בעליית התוכנה).
-        context.read<TextBookBloc>().add(UpdateFontSize(state.fontSize));
-      }
+      if (!mounted) return;
+      applyBookFontDefaults(textBookBloc, previousSettingsState, state);
 
       // משפחת הגופן או כל חריץ בתצוגת הטקסט (גם העתקה וייצוא) — טעינה מחדש
       final isNikudSettingsChange = shouldReloadForNikudSettingsChange(
@@ -501,6 +492,7 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
         preserveRemoveNikud: !nikudSettingsChanged,
         preserveRemovePunctuation: !punctuationSettingsChanged,
         preserveContinuousReadingMode: true,
+        preserveCommentatorsFontSize: true,
       ),
     );
   }
@@ -1047,6 +1039,12 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
                 // חלונית אחרת (טעינת טווח תוכן) היה חוטף אותו באמצע גלילה.
                 final activePane = context.read<TabsBloc>().state.activePane;
                 if (activePane != null && !identical(activePane, widget.tab)) {
+                  return;
+                }
+                // כשהמקלדת עוברת ל-WebView, הפוקוס של Flutter חונה בשורש
+                // העץ. בקשה ממסך הספר במצב הזה תחזיר את המקלדת ל-Flutter.
+                if (PluginTextReaderRegistry.instance.usesPlugin(widget.tab) &&
+                    _bookContentFocusNode.nearestScope?.hasFocus != true) {
                   return;
                 }
 
@@ -2218,7 +2216,7 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
     BuildContext context,
     TextBookLoaded state,
   ) {
-    final title = companionTitleOf(state.book);
+    final title = partnerTitleOf(state.book);
     if (title == null) return null;
     final open = context.select<TabsBloc, TextBookTab?>(
       (bloc) => openCompanionPane(bloc.state.tabs, widget.tab),
@@ -2248,22 +2246,29 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
     );
   }
 
-  /// Opens or closes the companion pane, and keeps the choice for the next
-  /// time the book is opened.
+  /// Opens or closes the companion pane. From a primary book, keeps the
+  /// choice for the next time it is opened.
   Future<void> _toggleCompanionBook(TextBookTab? open) async {
     final tabsBloc = context.read<TabsBloc>();
+    final tab = widget.tab;
+    final remember = companionTitleOf(tab.book) != null;
     if (open != null) {
       tabsBloc.add(ClosePane(open));
-      await setShowCompanionBookByDefault(false);
+      if (remember) await setShowCompanionBookByDefault(false);
       return;
     }
-    final companion = await createCompanionTab(widget.tab);
-    if (companion == null || !mounted) return;
-    tabsBloc
-      ..add(OpenTabInSidePane(companion, splitRatio: kPrimaryPaneShare))
-      // Reading goes on in this book; the companion follows it.
-      ..add(SetActivePane(widget.tab));
-    await setShowCompanionBookByDefault(true);
+    final companion = await createCompanionTab(tab);
+    if (companion == null) return;
+    if (!mounted ||
+        tabsBloc.isClosed ||
+        !identical(tabsBloc.state.currentTab, tab)) {
+      companion.dispose();
+      return;
+    }
+    tabsBloc.add(
+      OpenTabInSidePane(companion, fromTab: tab, splitRatio: kPrimaryPaneShare),
+    );
+    if (remember) await setShowCompanionBookByDefault(true);
   }
 
   ActionButtonData _buildTurShulchanAruchAction(
@@ -2755,7 +2760,12 @@ Future<void> _stepFontSize(
 }) => _setFontSize(
   context,
   state,
-  larger ? min(50.0, state.fontSize + 3) : max(15.0, state.fontSize - 3),
+  stepReadingFontSize(
+    state.fontSize,
+    larger ? readingFontSizeStep : -readingFontSizeStep,
+    min: 15,
+    max: 50,
+  ),
 );
 
 Future<void> _setFontSize(
@@ -2763,8 +2773,7 @@ Future<void> _setFontSize(
   TextBookLoaded state,
   double size,
 ) {
-  context.read<TextBookBloc>().add(UpdateFontSize(size));
-  return savePerBookDisplaySettings(context, state, fontSize: size);
+  return setBookFontSize(context, context.read<TextBookBloc>(), state, size);
 }
 
 int _nextRescanRequestId = 0;

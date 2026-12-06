@@ -34,6 +34,7 @@ class LoadContent extends TextBookEvent {
   // הצרכן היחיד שצריך true הוא ה-listener על שינוי גופן/ניקוד שלא אמור
   // לכבות מצב רצף שהמשתמש בחר.
   final bool preserveContinuousReadingMode;
+  final bool preserveCommentatorsFontSize;
 
   const LoadContent({
     this.startIndex,
@@ -47,6 +48,7 @@ class LoadContent extends TextBookEvent {
         false, // Default to false for backward compatibility
     this.preserveRemovePunctuation = false,
     this.preserveContinuousReadingMode = false,
+    this.preserveCommentatorsFontSize = false,
   });
 
   @override
@@ -61,6 +63,7 @@ class LoadContent extends TextBookEvent {
     preserveRemoveNikud,
     preserveRemovePunctuation,
     preserveContinuousReadingMode,
+    preserveCommentatorsFontSize,
   ];
 }
 
@@ -225,6 +228,11 @@ class UpdateSelectedIndex extends TextBookSelectionEvent {
 
   @override
   List<Object?> get props => [index, additive];
+}
+
+/// בוחר את כל טווח הכותרת לצורך מפרשים וקישורים, בלי לשנות את עוגני המקור.
+class SelectHeadingSection extends UpdateSelectedIndex {
+  const SelectHeadingSection(int super.index);
 }
 
 /// בחירה מפורשת בתוצאת חיפוש; גם בחירה חוזרת באותה שורה היא ניווט חדש.

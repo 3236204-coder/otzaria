@@ -23,6 +23,7 @@ import 'package:otzaria/models/links.dart';
 import 'package:otzaria/models/link_types.dart';
 import 'package:otzaria/services/commentary_service.dart';
 import 'package:otzaria/text_book/bloc/text_book_event.dart';
+import 'package:otzaria/text_book/utils/toc_section_range.dart';
 import 'package:otzaria/data/repository/text_book_repository.dart';
 import 'package:otzaria/text_book/bloc/text_book_state.dart';
 import 'package:otzaria/text_display/text_display_exports.dart';
@@ -228,10 +229,8 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
   @visibleForTesting
   int? get pendingHighlightLineForTesting => _pendingHighlight?.line;
 
-  /// גודל גופן שהגיע (דרך `UpdateFontSize`) לפני שהטעינה הסתיימה. בעליית
-  /// התוכנה ההגדרות נטענות מהר יותר מתוכן הספר, כך שעדכון הגופן עלול להגיע
-  /// בזמן `Loading`. נשמר כאן ויוחל ב-`_onLoadContent` במעבר ל-`Loaded`.
-  double? _pendingFontSize;
+  /// עדכוני גופן בזמן טעינה קודמים להעדפות הספר שנקראו מהדיסק.
+  final Map<TextTarget, double?> _pendingFontSizes = {};
   List<String>? _pendingOpeningCommentators;
 
   TextBookBloc({
@@ -267,7 +266,14 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     on<UpdateFontSize>(_onUpdateFontSize);
     on<UpdateBookReadingMetrics>((event, emit) {
       final current = state;
-      if (current is! TextBookLoaded) return;
+      if (current is! TextBookLoaded) {
+        if (event.commentatorsFontSize != null) {
+          _pendingFontSizes[TextTarget.commentary] = event.inherit
+              ? null
+              : event.commentatorsFontSize;
+        }
+        return;
+      }
       emit(
         current.copyWith(
           commentatorsFontSize: event.commentatorsFontSize,
@@ -952,6 +958,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     );
 
     try {
+      _openAttempt?.phase('content');
       final requiresRenderedToc = _requiresWholeBookContent(book);
       final tocFuture = requiresRenderedToc
           ? null
@@ -1039,6 +1046,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       }
 
       loadedLineFlags ??= _loadedContentFlags;
+      _openAttempt?.phase('toc');
 
       // Markdown מוצג מ-HTML מומר, ולכן ה-TOC שלו נגזר מאותן שורות מוצגות;
       // TOC שמור מתייחס לשורות המקור ולא יוכל לנווט בתוכן הזה.
@@ -1058,6 +1066,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         }
       }
 
+      _openAttempt?.phase('bookInfo');
       final displayPolicy = SettingsRepository().loadTextDisplayPolicy();
       final isTanach = await FileSystemData.instance.isTanachBook(
         book.title,
@@ -1105,6 +1114,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
           _supportsContentRangeLoading &&
           !(state is TextBookLoaded && event.preserveState) &&
           visibleIndices.isNotEmpty) {
+        _openAttempt?.phase('initialItems');
         await _loadInitialItemRange(
           book,
           contentLines,
@@ -1121,9 +1131,13 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       _setAwaitingInitialPageShapeVisibleSync(initialShowPageShapeView);
 
       final initialShowLeftPane = !event.forceCloseLeftPane && showLeftPane;
+      _openAttempt?.phase('hiddenCommentators');
       _hiddenCommentatorTitlesCache = await currentHiddenBookTitles();
+      _openAttempt?.phase('protection');
       final protection = await protectionFuture;
+      _openAttempt?.phase('bookNotes');
       final bookNotes = await bookNotesFuture;
+      _openAttempt?.phase('emit');
       final latest = state;
       if (event.preserveState && latest is TextBookLoaded) {
         commentators = latest.activeCommentators;
@@ -1151,8 +1165,13 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         availableCommentators: existingAvailableCommentators,
         commentatorsLoaded: existingCommentatorsLoaded,
         tableOfContents: tableOfContents,
-        fontSize: _pendingFontSize ?? event.fontSize,
-        commentatorsFontSize: perBookSettings?.commentatorsFontSize,
+        fontSize: _pendingFontSizes[TextTarget.body] ?? event.fontSize,
+        commentatorsFontSize:
+            _pendingFontSizes.containsKey(TextTarget.commentary)
+            ? _pendingFontSizes[TextTarget.commentary]
+            : event.preserveCommentatorsFontSize && latest is TextBookLoaded
+            ? latest.commentatorsFontSize
+            : perBookSettings?.commentatorsFontSize,
         lineHeight: perBookSettings?.lineHeight,
         showLeftPane: initialShowLeftPane,
         showSplitView: event.showSplitView,
@@ -1234,7 +1253,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       _onReadingPosition();
 
       _pendingPinpoint = null;
-      _pendingFontSize = null;
+      _pendingFontSizes.clear();
 
       _resetLoadedLinksWindow(book);
 
@@ -1315,9 +1334,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         ),
       );
     } else {
-      // האירוע הגיע לפני סיום הטעינה (מרוץ בעליית התוכנה). שומרים כ-pending
-      // כדי שלא יאבד, ומחילים ב-_onLoadContent בבניית מצב ה-Loaded.
-      _pendingFontSize = event.fontSize;
+      _pendingFontSizes[TextTarget.body] = event.fontSize;
     }
   }
 
@@ -2065,6 +2082,14 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     final currentState = state;
     if (currentState is! TextBookLoaded) return;
 
+    final section = event is SelectHeadingSection
+        ? headingSectionRange(
+            tableOfContents: currentState.tableOfContents,
+            content: currentState.content,
+            index: event.index!,
+          )
+        : null;
+    if (event is SelectHeadingSection && section == null) return;
     final Set<int> newIndices;
     final int? newPrimary;
     if (event.index == null) {
@@ -2079,6 +2104,11 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         newPrimary = event.index;
       }
       newIndices = updated;
+    } else if (section != null) {
+      newIndices = {
+        for (var line = section.start; line <= section.end; line++) line,
+      };
+      newPrimary = event.index;
     } else {
       newIndices = {event.index!};
       newPrimary = event.index;
@@ -2101,10 +2131,19 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         clearSelectedIndex: newPrimary == null,
         selectedIndices: newIndices,
         clearSelectedIndices: newIndices.isEmpty,
+        selectedHeadingSectionEnd: section?.end,
+        clearSelectedHeadingSection: section == null,
         visibleLinks: visibleLinks,
       ),
     );
-    if (_isCommentariesBelowMode(currentState) &&
+    if (section != null) {
+      _loadLinksInBackground(
+        currentState.book,
+        newIndices.toList(),
+        force: true,
+        forceLoadAll: true,
+      );
+    } else if (_isCommentariesBelowMode(currentState) &&
         !currentState.showPageShapeView &&
         event.index != null &&
         newIndices.contains(event.index)) {
@@ -3188,7 +3227,11 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
 
     try {
       List<String>? targetBookTitles;
-      if (forceLoadAll) {
+      if (forceLoadAll ||
+          (runtimeStateBeforeWindowCheck is TextBookLoaded &&
+              runtimeStateBeforeWindowCheck.selectedHeadingSectionEnd != null &&
+              runtimeStateBeforeWindowCheck.selectedIndices.length > 1)) {
+        // בחירת כותרת נשארת מלאה גם אחרי שינוי מפרשים או רענון החלון.
         targetBookTitles = null;
       } else if (targetBookTitlesOverride != null) {
         targetBookTitles = _normalizeTargetBookTitles(targetBookTitlesOverride);
@@ -3355,17 +3398,15 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     final currentState = state as TextBookLoaded;
     if (currentState.book.title != stateBeforeAwait.book.title) return;
 
-    // הבחירה והחלון יכולים להשתנות בזמן העיבוד; משלימים את הקישורים שנגזמו.
-    if (retain != null &&
-        !event.replaceExisting &&
-        (!setEquals(
-              currentState.selectedIndices,
-              stateBeforeAwait.selectedIndices,
-            ) ||
-            !listEquals(
-              currentState.visibleIndices,
-              stateBeforeAwait.visibleIndices,
-            ))) {
+    // הבחירה והחלון יכולים להשתנות גם במהלך טעינת טווח כותרת שלם.
+    if (!setEquals(
+          currentState.selectedIndices,
+          stateBeforeAwait.selectedIndices,
+        ) ||
+        !listEquals(
+          currentState.visibleIndices,
+          stateBeforeAwait.visibleIndices,
+        )) {
       var links = processedLinks.links;
       var linksByLine = processedLinks.linksByLine;
       final newlyProtected =
@@ -3375,7 +3416,9 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
             }
             ..removeAll(stateBeforeAwait.selectedIndices)
             ..removeAll(stateBeforeAwait.visibleIndices);
-      if (newlyProtected.any((i) => i < retain.start || i > retain.end)) {
+      if (retain != null &&
+          !event.replaceExisting &&
+          newlyProtected.any((i) => i < retain.start || i > retain.end)) {
         links = mergeLinksByIdentity(
           retainLinksNearLines(
             currentState.links,

@@ -33,6 +33,7 @@ class SemanticResultCard extends StatelessWidget {
     required this.vote,
     required this.isPreviewed,
     required this.groupIdenticalText,
+    required this.showSource,
     required this.onTap,
     required this.onKeyboardOpen,
     required this.onOpenInBackground,
@@ -55,6 +56,9 @@ class SemanticResultCard extends StatelessWidget {
   final SearchFeedbackVote? vote;
   final bool isPreviewed;
   final bool groupIdenticalText;
+
+  /// בחיפוש לפי עניין בלבד כל התוצאות מאותו מקור, והתווית אינה מוסיפה מידע.
+  final bool showSource;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
   final VoidCallback onKeyboardOpen;
@@ -168,7 +172,7 @@ class SemanticResultCard extends StatelessWidget {
                   )
                 else
                   const Spacer(),
-                if (item.textStatus == TextStatus.ok) ...[
+                if (showSource && item.textStatus == TextStatus.ok) ...[
                   const SizedBox(width: AppTokens.spaceSM),
                   // לא Flexible: Flex היה מחלק את המקום 50/50 וקוטע את הכותרת גם
                   // כשהתווית קצרה. התווית תופסת את רוחבה, עד חצי מהשורה.
@@ -254,7 +258,9 @@ class _VoteButton extends StatelessWidget {
         size: 16,
         color: selected ? colorScheme.primary : colorScheme.onSurfaceVariant,
       ),
-      tooltip: context.settingsText(isLike ? 'אהבתי' : 'לא אהבתי'),
+      tooltip: context.settingsText(
+        isLike ? 'תוצאה רלוונטית לשאלה' : 'תוצאה לא רלוונטית לשאלה.\nהעדפת תוצאה קדומה יותר אינה סיבה לסימון שלילי.',
+      ),
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
