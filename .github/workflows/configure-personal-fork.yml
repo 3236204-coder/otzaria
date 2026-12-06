@@ -1,0 +1,26 @@
+name: Configure personal fork workflows
+on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/configure-personal-fork.yml]
+permissions:
+  actions: write
+jobs:
+  configure:
+    if: github.repository == '3236204-coder/otzaria'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Disable inherited workflows in this fork
+        run: |
+          set -euo pipefail
+          api="repos/$REPO/actions/workflows"
+          gh api --paginate "$api?per_page=100" --jq '.workflows[] | select(.state == "active") | [.id,.path] | @tsv' > "$RUNNER_TEMP/workflows"
+          while IFS=$'\t' read -r id path; do
+            case "$path" in
+              .github/workflows/build-windows-personal.yml|.github/workflows/publish-personal-windows.yml|.github/workflows/configure-personal-fork.yml) continue ;;
+            esac
+            gh api -X PUT "$api/$id/disable"
+          done < "$RUNNER_TEMP/workflows"
