@@ -34,6 +34,7 @@ import 'package:otzaria/pdf_book/utils/pdf_plugin_menu_entries.dart';
 import 'package:otzaria/plugins/utils/plugin_context_menu_entries.dart';
 import 'package:otzaria/models/links.dart';
 import 'package:otzaria/text_book/models/commentary_scroll_request.dart';
+import 'package:otzaria/text_book/view/selection/selected_text_drag.dart';
 import 'package:otzaria/models/link_types.dart';
 import 'package:otzaria/book_common/selection/selection_hit_test.dart';
 import 'package:otzaria/tabs/models/pdf_tab.dart';
@@ -306,6 +307,9 @@ class PdfCommentaryPanel extends StatefulWidget {
   final ValueListenable<int>? openFilterRequest;
   final ValueNotifier<int>? openFilterNotifier;
 
+  /// מרחיב את המפרש שנבחר בלעדית כשהקבוצה שלו נטענת.
+  final CommentaryScrollRequest? expandCommentatorRequest;
+
   /// כשאמת — מציג כמסך מלא (כמו CommentatorsTabScreen) ללא כרטיסיות פאנל
   final bool isFullScreen;
 
@@ -366,6 +370,7 @@ class PdfCommentaryPanel extends StatefulWidget {
     this.onTabChanged,
     this.openFilterRequest,
     this.openFilterNotifier,
+    this.expandCommentatorRequest,
     this.isFullScreen = false,
     this.enableInternalFilter = true,
     this.onSelectCommentatorsRequested,
@@ -407,11 +412,22 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
 
   String? _savedSelectedText;
   Object? _fullSelectionScope;
-  List<String? Function()>? _fullSelectionLines;
-  String? get _fullSelectionText {
-    final lines = _fullSelectionLines?.map((line) => line()).toList();
-    if (lines == null || lines.any((line) => line == null)) return null;
-    return lines.join('\n');
+  List<List<SelectionLine>? Function(bool withMarkers)>? _fullSelectionLines;
+  String? get _fullSelectionText =>
+      _resolveFullSelectionLines(withMarkers: false)
+          ?.map((line) => line.text)
+          .join('\n');
+
+  List<SelectionLine>? _resolveFullSelectionLines({required bool withMarkers}) {
+    final items = _fullSelectionLines;
+    if (items == null) return null;
+    final lines = <SelectionLine>[];
+    for (final item in items) {
+      final part = item(withMarkers);
+      if (part == null) return null;
+      lines.addAll(part);
+    }
+    return lines;
   }
 
   late final _commentarySelectionDelegate = _PdfCommentarySelectionDelegate(
@@ -427,13 +443,14 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   // האם להציג את שדה החיפוש (true) או את שורת ארבעת הלחצנים (false)
   bool _showSearchField = false;
   final Map<String, bool> _expansionStates = {};
+  CommentaryScrollRequest? _appliedExpandCommentatorRequest;
 
   Map<String, int> get _searchResultsPerLink =>
       _searchBloc.currentSearch?.counts ?? const {};
 
   /// הטקסט המרונדר של כל מפרש מוצג — לשחזור מעברי שורה בהעתקה רב-שורתית,
   /// ש-Flutter מחזיר שטוחה.
-  final Map<String, String> _renderedTextByKey = {};
+  final Map<String, SelectionLine> _renderedTextByKey = {};
 
   /// הכותרת המרונדרת של כל מפרש מוצג. הבחירה יכולה לכלול גם כותרות, ולכן הן
   /// חלק מרצף השורות שממנו משוחזרים מעברי השורה.
@@ -463,6 +480,11 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   /// so the list builds only what is on screen (#844).
   List<CommentaryFlatItem> _flatItems = const [];
   Map<String, int> _linkFlatIndex = const {};
+  Map<String, int> _groupHeaderFlatIndex = const {};
+  final ValueNotifier<String?> _nextCommentator = ValueNotifier(null);
+  String? _navigatedCommentator;
+  bool _nextCommentatorUpdateScheduled = false;
+  bool _groupsReady = false;
   ({
     List<CommentaryGroup> groups,
     Map<String, bool> expansion,
@@ -480,6 +502,7 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
       ? PdfCommentaryVisibility.empty()
       : null;
   StreamSubscription<void>? _hiddenSelectionSubscription;
+  StreamSubscription<SettingsState>? _bookSortOrderSubscription;
   int _visibilityLoadGeneration = 0;
 
   /// סינון לפי סוג מפרש (תרגום/מדרש וכו׳). מצב מקומי ולא מוגדר: הצ׳יפים תלויים
@@ -569,6 +592,9 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   void initState() {
     super.initState();
     _searchSubscription = _searchBloc.stream.listen(_applySearchState);
+    _itemPositionsListener.itemPositions.addListener(
+      _scheduleNextCommentatorUpdate,
+    );
     _tabController = TabController(
       length: 3, // מפרשים, קישורים, הערות
       vsync: this,
@@ -591,6 +617,13 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     widget.typeSelection?.addListener(_onTypeSelectionChanged);
     _hiddenSelectionSubscription = const HiddenLibraryStore().visibilityChanges
         .listen((_) => _refreshVisibility());
+    final settings = context.read<SettingsBloc>();
+    var previousSortOrder = settings.state.bookSortOrder;
+    _bookSortOrderSubscription = settings.stream.listen((state) {
+      if (!mounted || previousSortOrder == state.bookSortOrder) return;
+      previousSortOrder = state.bookSortOrder;
+      _loadCommentatorGroups();
+    });
     _loadCommentatorGroups();
     _scrolledRangeKey = _currentRangeKey();
     _searchScopeKey = _currentLinksScopeKey();
@@ -689,8 +722,14 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     }
 
     await eraPreload;
+    if (!mounted || generation != _visibilityLoadGeneration) return;
+    final baseCommentators = await DefaultCommentators.getBaseCommentators(
+      widget.tab.book,
+    );
+    if (!mounted || generation != _visibilityLoadGeneration) return;
     final groups = await groupCommentatorsByEra(
       availableCommentators,
+      sortOrder: context.read<SettingsBloc>().state.bookSortOrder,
       source: widget.tab.book.source,
       sourceByTitle: {
         for (final target
@@ -703,9 +742,7 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
         for (final link in visibleLinks)
           utils.getTitleFromPath(link.path2): link.targetSource,
       },
-      baseCommentators: await DefaultCommentators.getBaseCommentators(
-        widget.tab.book,
-      ),
+      baseCommentators: baseCommentators,
     );
     if (!mounted || generation != _visibilityLoadGeneration) return;
     setState(() {
@@ -804,8 +841,13 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     _cancelSearchScroll();
     _cancelHeaderAnchor();
     _listController.dispose();
+    _itemPositionsListener.itemPositions.removeListener(
+      _scheduleNextCommentatorUpdate,
+    );
+    _nextCommentator.dispose();
     _commentarySelectionDelegate.dispose();
     _hiddenSelectionSubscription?.cancel();
+    _bookSortOrderSubscription?.cancel();
 
     _tabController.removeListener(_tabControllerListener);
     widget.openFilterRequest?.removeListener(_handleOpenFilterRequest);
@@ -1004,13 +1046,32 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     );
   }
 
-  /// משחזר מעברי שורה בבחירה רב-שורתית לפי הטקסט המרונדר של המפרשים המוצגים.
-  String? _restoreLineBreaks(String? flat) => restoreCommentaryLineBreaks(
-    flat,
-    orderedKeys: _orderedLinks.map(_getLinkKey),
-    titlesByKey: _renderedTitleByKey,
-    textsByKey: _renderedTextByKey,
-  );
+  ({String? text, SourceSelection? source}) _restoreSelection(String? flat) {
+    if (flat == null) return (text: null, source: null);
+    if (_commentarySelectionDelegate.hasCurrentFullSelection) {
+      final lines = _resolveFullSelectionLines(withMarkers: true);
+      return (
+        text: flat,
+        source: lines == null || lines.isEmpty
+            ? null
+            : SourceSelection.strip(
+                shownText: flat,
+                lines: lines,
+                startColumn: 0,
+              ),
+      );
+    }
+    return restoreCommentarySelection(
+      flat,
+      renderedCommentarySelectionLines(
+        orderedKeys: _orderedLinks.map(_getLinkKey),
+        titlesByKey: _renderedTitleByKey,
+        linesByKey: _renderedTextByKey,
+      ),
+    );
+  }
+
+  String? _restoreLineBreaks(String? flat) => _restoreSelection(flat).text;
 
   bool _selectionSpansMultipleItems() {
     if (_commentarySelectionDelegate.hasCurrentFullSelection &&
@@ -1030,16 +1091,13 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
 
   /// הגבלת ההעתקה של הבחירה: בחירה החוצה כמה מפרשים (או "בחר הכול") כפופה
   /// להגבלה המחמירה של המפרשים שבה.
-  Future<CommentaryCopyGuard> _selectionCopyGuard(
-    List<Link> selectedLinks,
-  ) {
+  Future<CommentaryCopyGuard> _selectionCopyGuard(List<Link> selectedLinks) {
     final selectAll = _commentarySelectionDelegate.hasCurrentFullSelection;
     return buildCommentaryCopyGuard(
       selectAll ? _orderedLinks : selectedLinks,
       selectAll: selectAll,
-      selectionOf: (link) => CommentarySelectionTracker.selectionIn(
-        _itemKeys[_getLinkKey(link)]!,
-      ),
+      selectionOf: (link) =>
+          CommentarySelectionTracker.selectionIn(_itemKeys[_getLinkKey(link)]!),
       renderSettings: RenderSettings.fromProfile(widget.displayProfile),
     );
   }
@@ -1050,6 +1108,7 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     bool removeNikud = false,
   }) async {
     final spansItems = _selectionSpansMultipleItems();
+    final selection = _restoreSelection(_currentSelectedText);
     final selectedLinks = selectedItemLinks(
       _itemKeys,
       _orderedLinks,
@@ -1059,7 +1118,7 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     if (!menuContext.mounted) return;
     await ContextMenuUtils.copyFormattedText(
       context: menuContext,
-      savedSelectedText: _restoreLineBreaks(_currentSelectedText),
+      savedSelectedText: selection.text,
       fontSize: widget.fontSize,
       link: spansItems
           ? null
@@ -1067,8 +1126,46 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
                 fallbackLink ??
                 (selectedLinks.length == 1 ? selectedLinks.single : null),
       removeNikud: removeNikud,
+      copyProfile: widget.copyDisplayProfile,
+      source: selection.source,
       protection: guard.protection,
       segmentCount: guard.segmentCount,
+    );
+  }
+
+  SelectedTextDragPreparation? _captureSelectedTextDrag(String capturedText) {
+    final selection = _restoreSelection(capturedText);
+    final text = selection.text;
+    if (text == null) return null;
+    final selectAll = _commentarySelectionDelegate.hasCurrentFullSelection;
+    final selectedLinks = selectAll
+        ? const <Link>[]
+        : selectedItemLinks(_itemKeys, _orderedLinks, _getLinkKey);
+    // בחירה מלאה כוללת גם פריטים שטרם נבנו, רק בקבוצות המורחבות.
+    final links = selectedLinks.isNotEmpty
+        ? selectedLinks
+        : [for (final item in _flatItems) ?item.link];
+    final selections = {
+      for (final link in selectedLinks)
+        link: CommentarySelectionTracker.selectionIn(
+          _itemKeys[_getLinkKey(link)]!,
+        ),
+    };
+    final renderSettings = RenderSettings.fromProfile(widget.displayProfile);
+    return ContextMenuUtils.captureFormattedTextDrag(
+      context: context,
+      plainText: text,
+      fontSize: widget.fontSize,
+      link: (selectAll ? links : selectedLinks).singleOrNull,
+      source: selection.source,
+      copyProfile: widget.copyDisplayProfile,
+      guard: () => buildCommentaryCopyGuard(
+        links,
+        selectionOf: (link) => selections[link],
+        selectAll: selectAll,
+        countUnmapped: true,
+        renderSettings: renderSettings,
+      ),
     );
   }
 
@@ -1209,7 +1306,11 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
         selectedText: _currentSelectedText,
         fontSize: widget.fontSize,
       ),
-      child: _wrapWithSelection(child),
+      child: SelectedTextDragRegion(
+        selectedText: () => _currentSelectedText,
+        captureContent: _captureSelectedTextDrag,
+        child: _wrapWithSelection(child),
+      ),
     );
   }
 
@@ -1287,6 +1388,11 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
         });
       },
       child: CommentatorsSelectionPanel(
+        sortOrder: context.select(
+          (SettingsBloc bloc) => bloc.state.bookSortOrder,
+        ),
+        onSortOrderChanged: (order) =>
+            context.read<SettingsBloc>().add(UpdateBookSortOrder(order)),
         groups: _commentatorGroups,
         selectedCommentators: widget.tab.activeCommentators
             .where(availableTitles.contains)
@@ -1330,16 +1436,22 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   }
 
   Widget _buildButtonsRow() {
-    return CommentaryPanelToolbar(
-      onOpenFilter: () => setState(() => _showFilterTab = true),
-      allExpanded: _allExpanded,
-      onToggleAllExpanded: widget.tab.activeCommentators.isNotEmpty
-          ? toggleAllExpanded
-          : null,
-      onOpenInNewTab: () => context.read<TabsBloc>().add(
-        AddTab(PdfCommentatorsTab.of(widget.tab), insertAdjacent: true),
+    return ValueListenableBuilder<String?>(
+      valueListenable: _nextCommentator,
+      builder: (context, next, _) => CommentaryPanelToolbar(
+        onOpenFilter: () => setState(() => _showFilterTab = true),
+        allExpanded: _allExpanded,
+        onToggleAllExpanded: widget.tab.activeCommentators.isNotEmpty
+            ? toggleAllExpanded
+            : null,
+        onOpenInNewTab: () => context.read<TabsBloc>().add(
+          AddTab(PdfCommentatorsTab.of(widget.tab), insertAdjacent: true),
+        ),
+        onOpenSearch: _openInlineSearch,
+        onNextCommentator: next == null
+            ? null
+            : () => _scrollToCommentator(next),
       ),
-      onOpenSearch: _openInlineSearch,
     );
   }
 
@@ -1493,10 +1605,16 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     _fullSelectionLines = null;
     _savedSelectedText = null;
     final renderSettings = RenderSettings.fromProfile(widget.displayProfile);
-    _fullSelectionLines = items.map((item) {
+    _fullSelectionLines = items.map<List<SelectionLine>? Function(bool)>((
+      item,
+    ) {
       final link = item.link;
       if (link == null) {
-        return () => _pdfCommentaryTitle(item.group.bookTitle, settings);
+        return (_) => [
+          plainCommentarySelectionLine(
+            _pdfCommentaryTitle(item.group.bookTitle, settings),
+          ),
+        ];
       }
       var title = link.fallbackDisplayReference;
       unawaited(link.displayReference.then((value) => title = value));
@@ -1507,25 +1625,40 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
       if (isRashi && !dictionary.areLaazLinksLoaded) {
         unawaited(dictionary.ensureLaazLinksLoaded().catchError((_) {}));
       }
-      final loaded = link.loadedContent;
-      String? content = loaded == null
-          ? null
-          : renderSelectionLine(rawText: loaded, settings: renderSettings);
+      var rawContent = link.loadedContent;
+      String? errorText;
+      SelectionLine? plainBody;
+      SelectionLine? mappedBody;
       unawaited(
         link.content.then(
           (data) {
-            content = renderSelectionLine(
-              rawText: data,
-              settings: renderSettings,
-            );
+            if (rawContent == data) return;
+            rawContent = data;
+            plainBody = null;
+            mappedBody = null;
           },
           onError: (Object error) {
-            content = 'שגיאה בטעינת הפרשן: $error';
+            errorText = 'שגיאה בטעינת הפרשן: $error';
+            rawContent = null;
           },
         ),
       );
-      return () {
-        if (content == null) return null;
+      return (withMarkers) {
+        final raw = rawContent;
+        final error = errorText;
+        if (raw == null && error == null) return null;
+        // Whole-list selection owns even the unbuilt items. Only map marker
+        // ranges when preparing a copy, and reuse the same raw content.
+        final body = raw == null
+            ? plainCommentarySelectionLine(error!)
+            : withMarkers
+            ? (mappedBody ??= renderSelectionLineWithMarkers(
+                rawText: raw,
+                settings: renderSettings,
+              ))
+            : (plainBody ??= plainCommentarySelectionLine(
+                renderSelectionLine(rawText: raw, settings: renderSettings),
+              ));
         final laaz = isRashi && dictionary.areLaazLinksLoaded
             ? dictionary
                   .laazForRashiLine(
@@ -1538,10 +1671,12 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
                   )
             : const <String>[];
         return [
-          _pdfCommentaryLinkTitle(link, title, settings),
-          content,
-          ...laaz,
-        ].join('\n');
+          plainCommentarySelectionLine(
+            _pdfCommentaryLinkTitle(link, title, settings),
+          ),
+          body,
+          for (final entry in laaz) plainCommentarySelectionLine(entry),
+        ];
       };
     }).toList();
   }
@@ -1549,6 +1684,8 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   Widget _buildCommentariesListContent(
     _PdfVisibleContentCache? visibleContent,
   ) {
+    _groupsReady = false;
+    _scheduleNextCommentatorUpdate();
     if (visibleContent == null) {
       _invalidateFullSelection();
       _cancelSearchScroll();
@@ -1612,6 +1749,8 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
             snapshot.connectionState == ConnectionState.done && snapshot.hasData
             ? snapshot.data
             : null;
+        _groupsReady = currentGroups != null;
+        _scheduleNextCommentatorUpdate();
         if (currentGroups == null) {
           _invalidateFullSelection();
           _cancelSearchScroll();
@@ -1622,6 +1761,13 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
         }
         for (final group in sortedGroups) {
           _expansionStates.putIfAbsent(group.bookTitle, () => _allExpanded);
+        }
+        final request = widget.expandCommentatorRequest;
+        if (request != null &&
+            request != _appliedExpandCommentatorRequest &&
+            currentGroups?.singleOrNull?.bookTitle == request.title) {
+          _appliedExpandCommentatorRequest = request;
+          _expansionStates[request.title] = true;
         }
         final flatItems = _flatItems = _buildFlatItems(sortedGroups);
         // הבחירה המלאה תלויה רק בהגדרות שמות הקודש.
@@ -1667,27 +1813,27 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
                       index >= 0 && index < flatItems.length
                       ? flatItems[index].group.bookTitle
                       : '',
-                  child: constrainToContentWidth(
-                    _trackHeaderScroll(
-                      ScrollablePositionedList.builder(
-                        key: PageStorageKey(
-                          pdfCommentaryListStorageKey(
-                            widget.tab.activeCommentators,
-                          ),
-                        ),
-                        restorePosition: true,
-                        itemCount: flatItems.length,
-                        itemScrollController: _itemScrollController,
-                        itemPositionsListener: _itemPositionsListener,
-                        listController: _listController,
-                        findChildIndexCallback: (key) => _flatIndexByKey[key],
-                        itemBuilder: (context, index) => _buildFlatItem(
-                          flatItems[index],
-                          visibleContent.reportContextForLink,
+                  child: _trackHeaderScroll(
+                    ScrollablePositionedList.builder(
+                      key: PageStorageKey(
+                        pdfCommentaryListStorageKey(
+                          widget.tab.activeCommentators,
                         ),
                       ),
+                      restorePosition: true,
+                      itemCount: flatItems.length,
+                      itemScrollController: _itemScrollController,
+                      itemPositionsListener: _itemPositionsListener,
+                      listController: _listController,
+                      crossAxisLayoutKey: contentWidthLayoutKey(
+                        widget.contentMaxWidth,
+                      ),
+                      findChildIndexCallback: (key) => _flatIndexByKey[key],
+                      itemBuilder: (context, index) => _buildFlatItem(
+                        flatItems[index],
+                        visibleContent.reportContextForLink,
+                      ),
                     ),
-                    widget.contentMaxWidth,
                   ),
                 ),
               ),
@@ -1716,15 +1862,18 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
         )) {
       return snapshot.items;
     }
+    if (!identical(snapshot?.groups, groups)) _navigatedCommentator = null;
+    final headerFlatIndex = <String, int>{};
     final linkFlatIndex = <String, int>{};
     final items = buildCommentaryFlatItems(
       groups: groups,
       isGroupExpanded: (title) => _expansionStates[title] ?? _allExpanded,
       linkKey: _getLinkKey,
-      headerIndexOut: <String, int>{},
+      headerIndexOut: headerFlatIndex,
       linkIndexOut: linkFlatIndex,
     );
     _linkFlatIndex = linkFlatIndex;
+    _groupHeaderFlatIndex = headerFlatIndex;
     _flatIndexByKey = {
       for (var index = 0; index < items.length; index++)
         _flatItemKey(items[index]): index,
@@ -1757,6 +1906,7 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   }
 
   Future<void> _scrollToSearchResult() async {
+    _navigatedCommentator = null;
     _cancelSearchScroll();
     final generation = _searchScrollGeneration;
     if (_totalSearchResults == 0 || _orderedLinks.isEmpty) return;
@@ -1813,6 +1963,50 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
     }
   }
 
+  void _scheduleNextCommentatorUpdate() {
+    if (_nextCommentatorUpdateScheduled) return;
+    _nextCommentatorUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _nextCommentatorUpdateScheduled = false;
+      if (!mounted) return;
+      int? firstVisible;
+      for (final position in _itemPositionsListener.itemPositions.value) {
+        if (position.itemTrailingEdge <= 0 || position.itemLeadingEdge >= 1) {
+          continue;
+        }
+        if (firstVisible == null || position.index < firstVisible) {
+          firstVisible = position.index;
+        }
+      }
+      final current =
+          _groupHeaderFlatIndex[_navigatedCommentator] ?? firstVisible;
+      _nextCommentator.value = _groupsReady && current != null
+          ? nextCommentaryGroupTitle(_groupHeaderFlatIndex, current)
+          : null;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _scrollToCommentator(String title) async {
+    if (!_groupsReady || !_groupHeaderFlatIndex.containsKey(title)) return;
+    _cancelPendingNavigation();
+    final generation = _searchScrollGeneration;
+    _navigatedCommentator = title;
+    if (!(_expansionStates[title] ?? _allExpanded)) {
+      setState(() => _expansionStates[title] = true);
+    }
+    WidgetsBinding.instance.ensureVisualUpdate();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || generation != _searchScrollGeneration || !_groupsReady) {
+      return;
+    }
+    final index = _groupHeaderFlatIndex[title];
+    if (index == null || !_itemScrollController.isAttached) return;
+    await _itemScrollController.jumpToAsync(index: index);
+    if (!mounted || generation != _searchScrollGeneration) return;
+    _scheduleNextCommentatorUpdate();
+  }
+
   void _cancelSearchScroll() {
     _searchScrollGeneration++;
     _listController.cancelPositioning();
@@ -1854,12 +2048,15 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
   }
 
   void _cancelPendingNavigation() {
+    _navigatedCommentator = null;
+    _scheduleNextCommentatorUpdate();
     _cancelHeaderAnchor();
     _cancelSearchScroll();
   }
 
   Widget _trackHeaderScroll(Widget child) => Listener(
     onPointerDown: (_) => _cancelPendingNavigation(),
+    onPointerPanZoomStart: (_) => _cancelPendingNavigation(),
     onPointerSignal: (_) => _cancelPendingNavigation(),
     child: NotificationListener<ScrollStartNotification>(
       onNotification: (notification) {
@@ -1923,10 +2120,14 @@ class PdfCommentaryPanelState extends State<PdfCommentaryPanel>
             onLinkPointerDown: (link) => _lastSelectedLink = link,
           );
         }
-        if (!item.showDivider) return child;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [child, const Divider(height: 1)],
+        return constrainToContentWidth(
+          item.showDivider
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [child, const Divider(height: 1)],
+                )
+              : child,
+          widget.contentMaxWidth,
         );
       },
     );
@@ -2355,7 +2556,7 @@ class _PdfCommentaryLinkItem extends StatelessWidget {
   final Key? Function(Link)? getKeyForLink;
   final int Function(Link)? getItemSearchIndex;
   final TextDisplayProfile displayProfile;
-  final void Function(Link link, String renderedPlainText)? onLinkRendered;
+  final void Function(Link link, SelectionLine line)? onLinkRendered;
   final void Function(Link link, String renderedTitle)? onLinkTitleRendered;
   final void Function(Link link)? onLinkPointerDown;
 

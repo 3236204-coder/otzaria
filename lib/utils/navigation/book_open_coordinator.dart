@@ -1,3 +1,4 @@
+import 'package:otzaria/tzurat_hadaf/repository/fixed_page_preferences.dart';
 import 'package:collection/collection.dart';
 import 'package:otzaria/utils/navigation/book_opening_policy.dart';
 import 'package:otzaria/bookmarks/models/bookmark.dart';
@@ -101,6 +102,7 @@ class BookOpenCoordinator {
     bool inSidePane = false,
     bool navigate = true,
     bool captureHistory = true,
+    OpenedTab? targetPane,
   }) {
     final tabsState = tabsBloc.state;
     tab.openedFromLibrary =
@@ -116,12 +118,15 @@ class BookOpenCoordinator {
         tab is! CombinedTab;
     final request = OpenOrFocusTab(
       tab,
+      targetPane: targetPane,
       insertAdjacent: insertAdjacent,
       navigateToPositionIfReused: navigateToPositionIfReused,
       matchBookOnly: matchBookOnly,
     );
     tabsBloc.add(
-      inSidePane
+      targetPane != null
+          ? request
+          : inSidePane
           ? (canSplit ? OpenTabInSidePane(tab) : request)
           : bookOpeningEvent(request),
     );
@@ -248,6 +253,7 @@ class BookOpenCoordinator {
       commentators: resolvedCommentators,
       openLeftPane: shouldOpenLeftPane,
       showPageShapeView: savedViewMode,
+      showFixedPageView: FixedPagePreferences.get(book),
       requiresStableLayout: requiresStableLayout,
       pinpointHighlight: effectivePinpoint,
       pinpointHighlightSectionIndex: effectivePinpoint != null

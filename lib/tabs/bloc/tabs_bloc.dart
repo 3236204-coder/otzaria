@@ -595,11 +595,17 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
     OpenedTab tab,
     void Function(TabsState) publish,
   ) {
+    var index = event.index;
+    if (event.insertAfter case final source?) {
+      final sourceIndex = state.tabs.indexOf(source);
+      if (sourceIndex == -1) return false;
+      index = sourceIndex + 1;
+    }
     if (!_hasRoomForPluginTabs([tab], state.tabs)) return false;
     _separateHistorySlots([tab]);
     final newTabs = List<OpenedTab>.from(state.tabs);
     final newIndex =
-        event.index?.clamp(0, newTabs.length) ??
+        index?.clamp(0, newTabs.length) ??
         (event.insertAdjacent
             ? min(state.currentTabIndex + 1, newTabs.length)
             : newTabs.length);
@@ -652,7 +658,8 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
     OpenOrFocusTab event,
     Emitter<TabsState> emit,
   ) async {
-    if (event.inBackground) {
+    final targetPane = event.targetPane;
+    if (event.inBackground && targetPane == null) {
       await _onAddTab(
         AddTab(
           event.tab,
@@ -667,6 +674,7 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
         event.matchBookOnly || event.navigateToPositionIfReused;
     // צריך כותרת (ולפעמים TOC) רק כשמשווים מיקומים באותו ספר.
     final needsTitle =
+        targetPane == null &&
         !ignoreLocation &&
         (!event.matchHistorySlot || event.tab.historySlot == null) &&
         state.tabs
@@ -678,21 +686,25 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
             explicitTitle: event.targetTitle,
           )
         : null;
-    final matchingIndex = await _findMatchingTopLevelTabIndex(
-      event.tab,
-      targetTitle,
-      ignoreLocation: ignoreLocation,
-      matchHistorySlot: event.matchHistorySlot,
-    );
+    final matchingIndex = targetPane == null
+        ? await _findMatchingTopLevelTabIndex(
+            event.tab,
+            targetTitle,
+            ignoreLocation: ignoreLocation,
+            matchHistorySlot: event.matchHistorySlot,
+          )
+        : _topLevelIndexOfPane(targetPane);
 
     if (matchingIndex != null) {
-      final matchingPane = await _matchingPaneIn(
-        state.tabs[matchingIndex],
-        event.tab,
-        targetTitle,
-        ignoreLocation: ignoreLocation,
-        matchHistorySlot: event.matchHistorySlot,
-      );
+      final matchingPane =
+          targetPane ??
+          await _matchingPaneIn(
+            state.tabs[matchingIndex],
+            event.tab,
+            targetTitle,
+            ignoreLocation: ignoreLocation,
+            matchHistorySlot: event.matchHistorySlot,
+          );
       final matchingTab = matchingPane ?? state.tabs[matchingIndex];
       _propagateSearchToExistingTab(
         existingTab: matchingTab,
@@ -711,12 +723,20 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
           fallback != null ||
           event.navigateToPositionIfReused ||
           (incoming is TextBookTab &&
-              incoming.searchOrigin == InBookSearchOrigin.globalResult);
+              (incoming.searchOrigin == InBookSearchOrigin.globalResult ||
+                  incoming.personalNotesPaneRequest.value));
       if (navigate) {
         await _propagateNavigationToExistingTab(
           existingTab: matchingTab,
           incomingTab: incoming,
         );
+      }
+      final focusIndex = targetPane == null
+          ? matchingIndex
+          : _topLevelIndexOfPane(targetPane);
+      if (focusIndex == null) {
+        event.tab.dispose();
+        return;
       }
       // ההדגשה מדייקת את היעד בתוך השורה, אחרי הניווט למיקום המפורש.
       _propagatePinpointHighlightToExistingTab(
@@ -736,12 +756,18 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
       )) {
         readerTarget?.applyCommentaryOpening(selection);
       }
+      if (readerTarget != null &&
+          incoming is TextBookTab &&
+          !identical(incoming, readerTarget) &&
+          incoming.takePersonalNotesPaneRequest()) {
+        readerTarget.requestPersonalNotesPane();
+      }
       if (!identical(event.tab, matchingTab)) event.tab.dispose();
       final tabsToSave = state.tabs;
       // התאמה בחלונית מפוצלת דורשת גם עדכון של החלונית הפעילה.
       emit(
         state.copyWith(
-          currentTabIndex: matchingIndex,
+          currentTabIndex: focusIndex,
           selectedTabs: const <OpenedTab>[],
           // ניווט בספר שכבר פעיל חייב להגיע גם ל-WebView: ערך index
           // משתנה בתוך הכרטיסייה ואינו נכלל בהשוואת TabsState.
@@ -755,17 +781,28 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
               : ActivePaneUpdate.set(matchingPane),
         ),
       );
-      _scheduleSave(tabsToSave, matchingIndex);
+      _scheduleSave(tabsToSave, focusIndex);
       if (event.tab.openedFromLibrary) {
         _activeLibraryTab = state.currentTab;
       }
       return;
     }
 
+    if (targetPane != null) {
+      event.tab.dispose();
+      return;
+    }
     await _onAddTab(
       AddTab(event.tab, insertAdjacent: event.insertAdjacent),
       emit,
     );
+  }
+
+  int? _topLevelIndexOfPane(OpenedTab pane) {
+    final index = state.tabs.indexWhere(
+      (tab) => leafPanes(tab).any((leaf) => identical(leaf, pane)),
+    );
+    return index < 0 ? null : index;
   }
 
   Future<void> _onReplaceTab(ReplaceTab event, Emitter<TabsState> emit) async {
@@ -1730,7 +1767,10 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
       state.copyWith(
         tabs: newTabs,
         currentTabIndex: newIndex,
-        selectedTabs: const <OpenedTab>[],
+        // "סגור את האחרים" מתוך בחירה מרובה שומר את הקבוצה (issue #6739).
+        selectedTabs: state.selectedTabs.contains(event.keepTab)
+            ? _normalizedSelection(newTabs)
+            : const <OpenedTab>[],
       ),
     );
     _scheduleSave(newTabs, newIndex);
@@ -1742,13 +1782,17 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
 
   void _onCloneTab(CloneTab event, Emitter<TabsState> emit) {
     if (event.tab is ToolTab && (event.tab as ToolTab).isPlugin) return;
-    // כמו בדפדפן: העותק אינו מוצמד, גם כשהמקור מוצמד (issue #4026).
-    final copy = OpenedTab.from(event.tab)..isPinned = false;
+    add(AddTab(duplicateTab(event.tab), insertAdjacent: true));
+  }
+
+  /// העותק של "שיכפול". כמו בדפדפן: אינו מוצמד, גם כשהמקור מוצמד (issue #4026).
+  static OpenedTab duplicateTab(OpenedTab tab) {
+    final copy = OpenedTab.from(tab)..isPinned = false;
     for (final pane in leafPanes(copy)) {
       pane.isPinned = false;
       if (pane is TextBookTab) pane.detachPageShapeLayout();
     }
-    add(AddTab(copy, insertAdjacent: true));
+    return copy;
   }
 
   Future<void> _onMoveTab(MoveTab event, Emitter<TabsState> emit) async {
@@ -1828,8 +1872,11 @@ class TabsBloc extends Bloc<TabsEvent, TabsState> {
     final tabIndex = state.tabs.indexOf(event.tab);
     if (tabIndex == -1) return;
 
-    // החלפת מצב ההצמדה
-    event.tab.isPinned = !event.tab.isPinned;
+    // החלפת מצב ההצמדה; קבוצה מקבלת את מצב הכרטיסיה שנלחצה (כמו בדפדפן).
+    final pinned = !event.tab.isPinned;
+    for (final tab in [event.tab, ...event.group.where(state.tabs.contains)]) {
+      tab.isPinned = pinned;
+    }
 
     debugPrint(
       'DEBUG: הצמדת טאב ${event.tab.title} - isPinned: ${event.tab.isPinned}',

@@ -155,6 +155,25 @@ class TogglePageShapeView extends TextBookEvent {
   List<Object?> get props => [show];
 }
 
+class ToggleFixedPageView extends TextBookEvent {
+  final bool show;
+
+  const ToggleFixedPageView(this.show);
+
+  @override
+  List<Object?> get props => [show];
+}
+
+/// חזרה זמנית לקורא הטקסט בעקבות כשל אימות של צורת הדף.
+class FallbackFromFixedPageView extends ToggleFixedPageView {
+  const FallbackFromFixedPageView(this.navigationEpoch) : super(false);
+
+  final int navigationEpoch;
+
+  @override
+  List<Object?> get props => [navigationEpoch];
+}
+
 class UpdateCommentators extends TextBookEvent {
   final List<String> commentators;
 
@@ -208,10 +227,12 @@ class UpdateLinkTypeFilter extends TextBookEvent {
 class UpdateVisibleIndecies extends TextBookEvent {
   final List<int> visibleIndecies;
 
-  const UpdateVisibleIndecies(this.visibleIndecies);
+  final String? currentTitle;
+
+  const UpdateVisibleIndecies(this.visibleIndecies, {this.currentTitle});
 
   @override
-  List<Object?> get props => [visibleIndecies];
+  List<Object?> get props => [visibleIndecies, currentTitle];
 }
 
 abstract class TextBookSelectionEvent extends TextBookEvent {
@@ -481,18 +502,24 @@ class UpdateAvailableCommentators extends TextBookEvent {
   final List<String> availableCommentators;
   final List<dynamic> commentatorGroups;
   final Set<String> rareCommentators;
+  final List<String>? restoredSelection;
+  final Set<String> unresolvedCommentators;
 
   const UpdateAvailableCommentators(
     this.availableCommentators,
-    this.commentatorGroups, [
+    this.commentatorGroups, {
     this.rareCommentators = const {},
-  ]);
+    this.restoredSelection,
+    this.unresolvedCommentators = const {},
+  });
 
   @override
   List<Object?> get props => [
     availableCommentators,
     commentatorGroups,
     rareCommentators,
+    restoredSelection,
+    unresolvedCommentators,
   ];
 }
 

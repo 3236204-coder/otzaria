@@ -1444,11 +1444,14 @@ class _PageShapeScreenState extends State<PageShapeScreen>
     isOpen: _isSettingsPaneOpen,
     onClose: _closeSettingsPane,
     alignment: AlignmentDirectional.centerStart,
-    title: 'הגדרות צורת הדף',
+    title: context.settingsText('הגדרות תצוגת טורים'),
     scrollable: true,
     child: PageShapeSettingsPanel(
       key: ValueKey(_settingsPaneKey),
       availableCommentators: _availableCommentators(state),
+      commentatorDeathYears: {
+        for (final group in state.commentatorGroups) ...group.deathYears,
+      },
       bookTitle: state.book.title,
       heCategories: state.book.heCategories,
       bookSource: state.book.source,
@@ -2865,8 +2868,9 @@ class _CommentaryPaneState extends State<_CommentaryPane> {
         });
         return;
       }
+      if (!mounted) return;
       ErrorLogFile.appendInBackground(
-        title: 'כשל בטעינת מפרש בצורת הדף',
+        title: context.settingsText('כשל בטעינת מפרש בתצוגת טורים'),
         error: error,
         stackTrace: stackTrace,
         details: {'commentator': commentatorName},

@@ -509,7 +509,7 @@ Otzaria.on('plugin.boot', (payload) => {
 
 | Method | הרשאה | פרמטרים | החזרה |
 |--------|-------|----------|-------|
-| `reader.openBook` | `reader.open` | `{ bookId, index?, searchQuery? }` | `boolean` |
+| `reader.openBook` | `reader.open` | `{ bookUid \| id \| bookId, index?, searchQuery?, reader?, tabId? }` | `boolean` |
 | `reader.openBookAtRef` | `reader.open` | `{ bookId, ref, index?, highlight? }` | `boolean` |
 | `reader.printRange` | `reader.open` | `{ bookUid \| id \| bookId, startIndex, endIndex?, commentators? }` | `{ printed }` |
 | `reader.getCurrentState` | `reader.open` | — | `ReaderState` |
@@ -1054,6 +1054,10 @@ Otzaria.on('plugin.boot', async (payload) => {
 זום ברמת הדפדפן **מבוטל** בטאב של תוסף — גם צביטת מגע (Page Scale) וגם Ctrl+גלגלת / Ctrl+מינוס-פלוס. הסיבה: מחוות זום של הדפדפן משנות את הסקאלה של כל התוסף בלי דרך גלויה למשתמש לאפס אותה.
 
 זה **לא** מגביל זום שהתוסף מממש בעצמו: אירועי המגע והגלגלת ממשיכים להגיע לדף כרגיל, כך שקנבס או תצוגה עם pinch-zoom משלכם (האזנה ל-pointer/touch events, בדרך כלל עם `touch-action: none` על האלמנט) עובדים ללא הפרעה — ואף בלי תחרות מצד זום הדפדפן על אותה מחווה.
+
+### תפריטים נייטיביים ב-Windows
+
+ב-#6438 דווח שתפריטים נייטיביים של תוסף נסגרים בעת ניסיון בחירה בעכבר. הסיבה לא נקבעה. במקרה כזה אפשר להשתמש ברכיב בתוך הדף; הדוגמה כוללת גם ניווט מקלדת: [רשימה נפתחת בתוך הדף](DESIGN_GUIDE.md#רשימה-נפתחת-בתוך-הדף).
 
 ### קריאת לוח ההעתקה
 

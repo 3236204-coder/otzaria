@@ -20,6 +20,8 @@ import 'package:otzaria/widgets/misc/expanding_chevron.dart';
 import 'package:otzaria/widgets/misc/keep_selection_focus_node.dart';
 import 'package:otzaria/book_common/view/content_width.dart';
 import 'package:otzaria/book_common/selection/commentary_selection.dart';
+import 'package:otzaria/book_common/selection/selected_text_restore.dart'
+    show SelectionLine;
 import 'package:otzaria/book_common/selection/commentary_copy_guard.dart';
 import 'package:otzaria/book_common/utils/commentary_search_results.dart';
 import 'package:otzaria/book_common/utils/commentary_flat_items.dart';
@@ -94,6 +96,7 @@ import 'dart:math' show min, max;
 import 'package:otzaria/services/commentary_service.dart';
 import 'package:otzaria/text_book/utils/inline_notes_utils.dart'
     as inline_notes;
+import 'package:otzaria/text_book/view/selection/selected_text_drag.dart';
 import 'package:otzaria/text_book/view/selection/selection_sync_controller.dart';
 import 'package:otzaria/book_common/selection/selection_hit_test.dart';
 import 'package:otzaria/widgets/smart_text/render_settings.dart';
@@ -312,7 +315,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
       ItemPositionsListener.create();
   final Map<String, GlobalKey> _itemKeys = {};
   // טקסט פשוט מרונדר לכל מפרש מוצג — לשחזור מעברי שורה בהעתקה רב-שורתית.
-  final Map<String, String> _renderedTextByKey = {};
+  final Map<String, SelectionLine> _renderedTextByKey = {};
   // כותרת מרונדרת (displayReference) לכל מפרש מוצג — לשחזור מעברי שורה כשהבחירה
   // כוללת גם כותרות.
   final Map<String, String> _renderedTitleByKey = {};
@@ -343,6 +346,9 @@ class CommentaryListBaseState extends State<CommentaryListBase>
   // הרשימה השטוחה: פריט נפרד לכל כותרת מפרש ולכל קטע — כך הרשימה נבנית
   // בעצלנות ולא כל מפרשי הקטע בבת אחת (מקור האיטיות ב-issue #844).
   Map<String, int> _groupHeaderFlatIndex = const {};
+  final ValueNotifier<String?> _nextCommentator = ValueNotifier(null);
+  String? _navigatedCommentator;
+  bool _nextCommentatorUpdateScheduled = false;
   Map<String, int> _linkFlatIndex = const {};
   final ListController _listController = ListController();
   final Map<String, GlobalKey> _headerKeys = {};
@@ -415,18 +421,43 @@ class CommentaryListBaseState extends State<CommentaryListBase>
 
   String _getLinkKey(Link link) => commentaryLinkKey(link);
 
-  Future<CommentaryCopyGuard?> _multiItemCopyGuard() async {
+  Future<CommentaryCopyGuard?> _multiItemCopyGuard() async =>
+      _captureMultiItemCopyGuard()?.call();
+
+  /// הבחירה נלכדת עכשיו, וההגבלה נבדקת רק בקריאה לתוצאה: בגרירה החוצה
+  /// הבחירה כבר משתנה עד שהגרירה מתחילה.
+  Future<CommentaryCopyGuard> Function()? _captureMultiItemCopyGuard() {
     final links = selectedItemLinks(_itemKeys, _orderedLinks, _getLinkKey);
     if (links.isEmpty) return null;
     final state = context.read<TextBookBloc>().state;
     if (state is! TextBookLoaded) return null;
-    return buildCommentaryCopyGuard(
+    final selections = {
+      for (final link in links)
+        _getLinkKey(link): CommentarySelectionTracker.selectionIn(
+          _itemKeys[_getLinkKey(link)]!,
+        ),
+    };
+    return () => buildCommentaryCopyGuard(
       links,
-      selectionOf: (link) =>
-          CommentarySelectionTracker.selectionIn(_itemKeys[_getLinkKey(link)]!),
+      selectionOf: (link) => selections[_getLinkKey(link)],
       renderSettings: RenderSettings.fromProfile(
         state.commentaryDisplayProfile,
       ),
+    );
+  }
+
+  /// גרירת הטקסט הנבחר החוצה: אותו תוכן ואותה הגבלה כמו Ctrl+C (issue #6780).
+  SelectedTextDragPreparation? _captureSelectedTextDrag(String capturedText) {
+    final selection = _selectionForCopy(capturedText, _lastSelectedLink.value);
+    final text = selection.text;
+    if (text == null) return null;
+    return ContextMenuUtils.captureFormattedTextDrag(
+      context: context,
+      plainText: text,
+      fontSize: widget.fontSize,
+      link: selection.link,
+      source: selection.source,
+      guard: _captureMultiItemCopyGuard(),
     );
   }
 
@@ -560,6 +591,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
         )) {
       return snapshot.items;
     }
+    if (!identical(snapshot?.groups, groups)) _navigatedCommentator = null;
     final headerIdx = <String, int>{};
     final linkIdx = <String, int>{};
     final items = buildCommentaryFlatItems(
@@ -571,6 +603,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
       isLinkVisible: _itemKeys.containsKey,
     );
     _groupHeaderFlatIndex = headerIdx;
+    _scheduleNextCommentatorUpdate();
     _linkFlatIndex = linkIdx;
     _flatIndexByKey = {
       for (var i = 0; i < items.length; i++) _flatItemKey(items[i]): i,
@@ -642,6 +675,8 @@ class CommentaryListBaseState extends State<CommentaryListBase>
   }
 
   void _cancelPendingNavigation() {
+    _navigatedCommentator = null;
+    _scheduleNextCommentatorUpdate();
     _cancelSearchNavigation();
     _commentatorScrollGeneration++;
     _pendingScrollTarget = null;
@@ -649,6 +684,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
 
   Widget _trackHeaderScroll(Widget child) => Listener(
     onPointerDown: (_) => _cancelPendingNavigation(),
+    onPointerPanZoomStart: (_) => _cancelPendingNavigation(),
     onPointerSignal: (_) => _cancelPendingNavigation(),
     child: NotificationListener<ScrollStartNotification>(
       onNotification: (notification) {
@@ -876,14 +912,20 @@ class CommentaryListBaseState extends State<CommentaryListBase>
   }
 
   Widget _buildButtonsRow(List<String> selectedCommentators) {
-    return CommentaryPanelToolbar(
-      onOpenFilter: _openCommentatorsFilter,
-      allExpanded: _allExpanded,
-      onToggleAllExpanded: selectedCommentators.isNotEmpty
-          ? toggleAllExpanded
-          : null,
-      onOpenInNewTab: widget.onOpenInNewTab,
-      onOpenSearch: _openInlineSearch,
+    return ValueListenableBuilder<String?>(
+      valueListenable: _nextCommentator,
+      builder: (context, next, _) => CommentaryPanelToolbar(
+        onOpenFilter: _openCommentatorsFilter,
+        allExpanded: _allExpanded,
+        onToggleAllExpanded: selectedCommentators.isNotEmpty
+            ? toggleAllExpanded
+            : null,
+        onOpenInNewTab: widget.onOpenInNewTab,
+        onOpenSearch: _openInlineSearch,
+        onNextCommentator: next == null
+            ? null
+            : () => scrollToCommentator(next),
+      ),
     );
   }
 
@@ -1310,6 +1352,10 @@ class CommentaryListBaseState extends State<CommentaryListBase>
       }
       final index = _resolveCommentatorScrollIndex(target);
       if (index != null) {
+        _navigatedCommentator = target.title;
+        _scheduleNextCommentatorUpdate();
+      }
+      if (index != null) {
         await _itemScrollController.jumpToAsync(index: index);
       }
       if (!mounted || generation != _commentatorScrollGeneration) return;
@@ -1375,6 +1421,22 @@ class CommentaryListBaseState extends State<CommentaryListBase>
     });
   }
 
+  void _scheduleNextCommentatorUpdate() {
+    if (_nextCommentatorUpdateScheduled) return;
+    _nextCommentatorUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _nextCommentatorUpdateScheduled = false;
+      if (!mounted) return;
+      _nextCommentator.value = _groupsReady && _itemScrollController.isAttached
+          ? nextCommentaryGroupTitle(
+              _groupHeaderFlatIndex,
+              _groupHeaderFlatIndex[_navigatedCommentator] ?? _lastScrollIndex,
+            )
+          : null;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   void _updateLastScrollIndex() {
     // הרשימה מדווחת גם פריטים שנבנו מחוץ למסך (cache) — מסננים לנראים בלבד.
     final positions = _itemPositionsListener.itemPositions.value;
@@ -1388,6 +1450,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
     if (firstVisible != null) {
       _lastScrollIndex = firstVisible.index;
     }
+    _scheduleNextCommentatorUpdate();
   }
 
   /// גולל כדי שתוכן קבוצה שזה עתה נפתחה ייכנס לתצוגה. ברשימה השטוחה הכותרת
@@ -1505,6 +1568,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
     _totalSearchResultsNotifier.dispose();
     _searchStateNotifier.dispose();
     _allExpandedNotifier.dispose();
+    _nextCommentator.dispose();
     _focusNode.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -1527,6 +1591,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
   }
 
   Future<void> _scrollToSearchResult() async {
+    _navigatedCommentator = null;
     _cancelHeaderAnchor();
     _listController.cancelPositioning();
     final generation = ++_searchScrollGeneration;
@@ -1625,9 +1690,8 @@ class CommentaryListBaseState extends State<CommentaryListBase>
       return;
     }
     final position = Scrollable.of(note).position;
-    final reveal = RenderAbstractViewport.of(
-      box,
-    ).getOffsetToReveal(box, 0.1, rect: Rect.fromLTWH(0, top, 0, 0));
+    final reveal = RenderAbstractViewport.of(box)
+        .getOffsetToReveal(box, 0.1, rect: Rect.fromLTWH(0, top, 0, 0));
     position.jumpTo(
       reveal.offset.clamp(position.minScrollExtent, position.maxScrollExtent),
     );
@@ -1879,6 +1943,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
           _selectionOwner,
           selectionText: selection.text,
           selectionLink: selection.link,
+          sourceSelection: selection.source,
           copyGuard: _multiItemCopyGuard,
         );
       }
@@ -1889,28 +1954,60 @@ class CommentaryListBaseState extends State<CommentaryListBase>
     }
   }
 
-  /// משחזר מעברי שורה בטקסט נבחר רב-שורתי (Flutter מחזיר טקסט שטוח), לפי הטקסט
-  /// המרונדר המוטמן של המפרשים המוצגים. אם לא נמצא — מחזיר את הטקסט כמות שהוא.
-  String? _restoreLineBreaks(String? flat) => restoreCommentaryLineBreaks(
-    flat,
-    orderedKeys: _orderedLinks.map(_getLinkKey),
-    titlesByKey: _renderedTitleByKey,
-    textsByKey: _renderedTextByKey,
-  );
+  List<SelectionLine> _renderedSelectionLines() {
+    final settings = context.read<SettingsBloc>().state;
+    final lines = <SelectionLine>[];
+    // Select All traverses the mounted rows, including selectable group headers.
+    for (final item in _flatSnapshot?.items ?? const <CommentaryFlatItem>[]) {
+      final link = item.link;
+      if (link == null) {
+        final title = item.group.bookTitle;
+        if (_headerKeys[title]?.currentContext != null) {
+          lines.add(
+            plainCommentarySelectionLine(
+              _commentaryGroupHeaderTitle(title, settings),
+            ),
+          );
+        }
+        continue;
+      }
+      final key = _getLinkKey(link);
+      if (_itemKeys[key]?.currentContext == null) continue;
+      if (_renderedTitleByKey[key] case final title? when title.isNotEmpty) {
+        lines.add(plainCommentarySelectionLine(title));
+      }
+      if (_renderedTextByKey[key] case final line? when line.text.isNotEmpty) {
+        lines.add(line);
+      }
+    }
+    return lines;
+  }
 
-  ({String? text, Link? link}) _selectionForCopy(String? flat, Link? fallback) {
-    final text = _restoreLineBreaks(flat);
+  String? _restoreLineBreaks(String? flat) =>
+      restoreCommentarySelection(flat, _renderedSelectionLines()).text;
+
+  CommentarySelectionCopy _selectionForCopy(String? flat, Link? fallback) {
+    final lines = _renderedSelectionLines();
+    final restored = restoreCommentarySelection(flat, lines);
+    final text = restored.text;
+    final source = restored.source;
     if (!selectionSpansMultipleItems(_itemKeys)) {
-      return (text: text, link: fallback ?? _singleSelectedLink());
+      return (
+        text: text,
+        link: fallback ?? _singleSelectedLink(),
+        source: source,
+      );
     }
     if (text == null || _shortenedTitleKeys.isEmpty) {
-      return (text: text, link: null);
+      return (text: text, link: null, source: source);
     }
     final links = selectedItemLinks(_itemKeys, _orderedLinks, _getLinkKey);
-    if (links.isEmpty) return (text: text, link: null);
+    if (links.isEmpty) return (text: text, link: null, source: source);
 
     final selectionBounds = commentarySelectionEndpoints(_itemKeys);
-    if (selectionBounds == null) return (text: text, link: null);
+    if (selectionBounds == null) {
+      return (text: text, link: null, source: source);
+    }
     final top = min(selectionBounds.$1.dy, selectionBounds.$2.dy);
     final bottom = max(selectionBounds.$1.dy, selectionBounds.$2.dy);
     final firstTitle = utils.getTitleFromPath(links.first.path2);
@@ -1921,14 +2018,23 @@ class CommentaryListBaseState extends State<CommentaryListBase>
           (key) =>
               _includesShortenedAddress(key, text, top: top, bottom: bottom),
         );
-    if (!fullySelectedAddress) return (text: text, link: null);
+    if (!fullySelectedAddress) return (text: text, link: null, source: source);
+    final header = _headerKeys[firstTitle]?.currentContext?.findRenderObject();
+    if (header is RenderBox &&
+        header.hasSize &&
+        top < header.localToGlobal(Offset(0, header.size.height)).dy) {
+      return (text: text, link: null, source: source);
+    }
 
     final settings = context.read<SettingsBloc>().state;
-    final title = settings.replaceHolyNames
-        ? utils.replaceHolyNames(firstTitle, style: settings.holyNameStyle)
-        : firstTitle;
+    final title = _commentaryGroupHeaderTitle(firstTitle, settings);
     // כששני הקצוות בתוך מקטעים, כותרת הקבוצה הראשונה נמצאת מעל הבחירה.
-    return (text: '$title\n$text', link: null);
+    final withTitle = restoreCommentarySelection(
+      flat,
+      lines,
+      prefix: '$title\n',
+    );
+    return (text: withTitle.text, link: null, source: withTitle.source);
   }
 
   bool _includesShortenedAddress(
@@ -1991,6 +2097,8 @@ class CommentaryListBaseState extends State<CommentaryListBase>
       },
       loadingWidget: const Center(),
       builder: _skipWhilePaneClosed((context, state) {
+        _groupsReady = false;
+        _scheduleNextCommentatorUpdate();
         final selectedCommentators = _selectedCommentators(state);
         _syncSectionScroll(_currentIndexes(state));
         // איפוס ה-latch: ברגע שיש בחירה לא-ריקה, ריקון עתידי שלה צריך
@@ -1998,9 +2106,8 @@ class CommentaryListBaseState extends State<CommentaryListBase>
         if (selectedCommentators.isNotEmpty) {
           _autoFilterOpenNotified = false;
         }
-        final notesIsActive = _allSelectedCommentators(
-          state,
-        ).contains(kNotesCommentatorTitle);
+        final notesIsActive = _allSelectedCommentators(state)
+            .contains(kNotesCommentatorTitle);
         late final lineRelevantCommentators = lineRelevantRareCommentators(
           rareCommentators: state.rareCommentators,
           currentIndexes: _currentIndexes(state),
@@ -2164,41 +2271,55 @@ class CommentaryListBaseState extends State<CommentaryListBase>
               // אם אין קישורים רלוונטיים
               if (!hasRelevantLinks) {
                 _orderedLinks = [];
-                if (state.linksLoading && !noCommentatorsAtAll) {
-                  return const LoadingIndicator.compact(
-                    message: 'טוען מפרשים...',
-                  );
-                }
-                if (notesWidget != null) {
-                  return notesWidget;
-                }
-                // אם יש מפרשים זמינים אבל לא נבחרו בכלל - פתח אוטומטית את מסך הבחירה
-                // (לא במצב useAvailableCommentators — שם מוצג הכל אוטומטית)
-                if (widget.showSearch &&
-                    !widget.useAvailableCommentators &&
-                    hasAnyCommentaryLinks &&
-                    selectedCommentators.isEmpty &&
-                    !_showCommentatorsFilter) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) {
-                      setState(() {
-                        _showCommentatorsFilter = true;
-                        _filterWasAutoOpened = true;
-                      });
+                return BlocSelector<TextBookBloc, TextBookState, bool>(
+                  selector: (state) =>
+                      state is TextBookLoaded && state.linksLoading,
+                  builder: (context, linksLoading) {
+                    if (linksLoading && !noCommentatorsAtAll) {
+                      return const LoadingIndicator.compact(
+                        message: 'טוען מפרשים...',
+                      );
                     }
-                  });
-                  return const Center(child: CircularProgressIndicator());
-                }
+                    if (notesWidget != null) {
+                      return notesWidget;
+                    }
+                    // אם יש מפרשים זמינים אבל לא נבחרו בכלל - פתח אוטומטית את מסך הבחירה
+                    // (לא במצב useAvailableCommentators — שם מוצג הכל אוטומטית)
+                    if (widget.isPaneOpen &&
+                        widget.showSearch &&
+                        !widget.useAvailableCommentators &&
+                        hasAnyCommentaryLinks &&
+                        selectedCommentators.isEmpty &&
+                        !_showCommentatorsFilter) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (!mounted || !widget.isPaneOpen) return;
+                        final currentBlocState = this.context
+                            .read<TextBookBloc>()
+                            .state;
+                        if (currentBlocState is! TextBookLoaded ||
+                            _selectedCommentators(currentBlocState)
+                                .isNotEmpty) {
+                          return;
+                        }
+                        setState(() {
+                          _showCommentatorsFilter = true;
+                          _filterWasAutoOpened = true;
+                        });
+                      });
+                      return const Center(child: CircularProgressIndicator());
+                    }
 
-                // אין מפרשים בכלל לקטע הזה, או שיש מפרשים נבחרים אבל הם לא רלוונטיים
-                return OtzariaEmptyState(
-                  isCompact: true,
-                  icon: OtzariaIcons.links_24_regular,
-                  title: noCommentatorsAtAll
-                      ? 'אין מפרשים לספר זה'
-                      : hasAnyCommentaryLinks
-                      ? 'לא נמצאו מפרשים מהנבחרים לקטע זה'
-                      : 'לא נמצאו מפרשים לקטע הנבחר',
+                    // אין מפרשים בכלל לקטע הזה, או שיש מפרשים נבחרים אבל הם לא רלוונטיים
+                    return OtzariaEmptyState(
+                      isCompact: true,
+                      icon: OtzariaIcons.links_24_regular,
+                      title: noCommentatorsAtAll
+                          ? 'אין מפרשים לספר זה'
+                          : hasAnyCommentaryLinks
+                          ? 'לא נמצאו מפרשים מהנבחרים לקטע זה'
+                          : 'לא נמצאו מפרשים לקטע הנבחר',
+                    );
+                  },
                 );
               }
 
@@ -2212,11 +2333,13 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                     _searchLinks = thisLinksSnapshot.data ?? const [];
                     _scheduleSearchCompute();
                   }
+                  _scheduleNextCommentatorUpdate();
                   if (!thisLinksSnapshot.hasData) {
                     // רק אם יש קישורים רלוונטיים, מציג אנימציית טעינה
                     return _buildSkeletonLoading();
                   }
                   if (thisLinksSnapshot.data!.isEmpty) {
+                    _groupsReady = false;
                     _orderedLinks = [];
                     if (linksReady) _pendingScrollTarget = null;
                     // רשימה ריקה כאן נובעת מסינון הסוגים בלבד (יש קישורים
@@ -2256,6 +2379,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                         savedSelectedText: selection.text,
                         fontSize: widget.fontSize,
                         link: selection.link,
+                        source: selection.source,
                         protection: guard?.protection,
                         segmentCount: guard?.segmentCount,
                       );
@@ -2298,6 +2422,7 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                               ? snapshot.data
                               : null;
                           _groupsReady = linksReady && resolved != null;
+                          _scheduleNextCommentatorUpdate();
                           final groups =
                               resolved ??
                               (_lastResolvedGroupBook == bookScope &&
@@ -2331,6 +2456,9 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                                 itemScrollController: _itemScrollController,
                                 itemPositionsListener: _itemPositionsListener,
                                 listController: _listController,
+                                crossAxisLayoutKey: contentWidthLayoutKey(
+                                  widget.contentMaxWidth,
+                                ),
                                 restorePosition: widget.shrinkWrap,
                                 findChildIndexCallback: (key) =>
                                     _flatIndexByKey[key],
@@ -2356,15 +2484,18 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                                         );
                                   return KeyedSubtree(
                                     key: _flatItemKey(item),
-                                    child: item.showDivider
-                                        ? Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              child,
-                                              const Divider(height: 1),
-                                            ],
-                                          )
-                                        : child,
+                                    child: constrainToContentWidth(
+                                      item.showDivider
+                                          ? Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                child,
+                                                const Divider(height: 1),
+                                              ],
+                                            )
+                                          : child,
+                                      widget.contentMaxWidth,
+                                    ),
                                   );
                                 },
                               );
@@ -2393,28 +2524,30 @@ class CommentaryListBaseState extends State<CommentaryListBase>
                                   fontSize: widget.fontSize,
                                 ),
                             child: RtlSelectionShortcuts(
-                              child: SelectionArea(
-                                key: _selectionAreaKey,
-                                focusNode: _selectionAreaFocusNode,
-                                contextMenuBuilder: (context, _) =>
-                                    const SizedBox.shrink(),
-                                onSelectionChanged: (selection) =>
-                                    _onListSelectionChanged(
-                                      selection?.plainText,
-                                    ),
-                                child: PenSelectionGestures(
+                              child: SelectedTextDragRegion(
+                                selectedText: () => _savedSelectedText.value,
+                                captureContent: _captureSelectedTextDrag,
+                                child: SelectionArea(
+                                  key: _selectionAreaKey,
+                                  focusNode: _selectionAreaFocusNode,
+                                  contextMenuBuilder: (context, _) =>
+                                      const SizedBox.shrink(),
                                   onSelectionChanged: (selection) =>
                                       _onListSelectionChanged(
                                         selection?.plainText,
                                       ),
-                                  child: ScrollablePositionedListScrollbar(
-                                    scrollController: _itemScrollController,
-                                    itemCount: flatItems.length,
-                                    onNavigationStart: _cancelPendingNavigation,
-                                    child: SmoothWheelScroll(
-                                      child: constrainToContentWidth(
-                                        _trackHeaderScroll(listView),
-                                        widget.contentMaxWidth,
+                                  child: PenSelectionGestures(
+                                    onSelectionChanged: (selection) =>
+                                        _onListSelectionChanged(
+                                          selection?.plainText,
+                                        ),
+                                    child: ScrollablePositionedListScrollbar(
+                                      scrollController: _itemScrollController,
+                                      itemCount: flatItems.length,
+                                      onNavigationStart:
+                                          _cancelPendingNavigation,
+                                      child: SmoothWheelScroll(
+                                        child: _trackHeaderScroll(listView),
                                       ),
                                     ),
                                   ),
@@ -2469,6 +2602,12 @@ class CommentaryListBaseState extends State<CommentaryListBase>
               onBack: _closeCommentatorsFilter,
               child: customSelection != null
                   ? CommentatorsSelectionPanel(
+                      sortOrder: context.select(
+                        (SettingsBloc bloc) => bloc.state.bookSortOrder,
+                      ),
+                      onSortOrderChanged: (order) => context
+                          .read<SettingsBloc>()
+                          .add(UpdateBookSortOrder(order)),
                       groups: groups,
                       // הבחירה המלאה משמרת גם את 'הערות' כשבוחרים מפרש אחר.
                       selectedCommentators: _allSelectedCommentators(state),

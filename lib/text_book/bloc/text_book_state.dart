@@ -160,6 +160,10 @@ class TextBookInitial extends TextBookState {
   final Set<int>? initialSearchResultLines;
   final bool splitedView;
   final bool showPageShapeView;
+  final bool showFixedPageView;
+
+  /// בפתיחה חדשה בלבד: בדיקת ברירת המחדל אחרי זיהוי הנתונים המותקנים.
+  final bool resolveFixedPageDefault;
 
   /// בחירה שהועברה לטאב במפורש, כולל בחירה ריקה.
   final bool hasExplicitCommentators;
@@ -200,6 +204,8 @@ class TextBookInitial extends TextBookState {
     this.searchTemplate,
     this.hasExplicitCommentators = false,
     this.highlightRange,
+    this.showFixedPageView = false,
+    this.resolveFixedPageDefault = false,
   ]);
 
   // קונסטרקטור עם פרמטרים בשם
@@ -221,6 +227,8 @@ class TextBookInitial extends TextBookState {
     this.hasExplicitCommentators = false,
     bool? splitedView,
     this.showPageShapeView = false,
+    this.showFixedPageView = false,
+    this.resolveFixedPageDefault = false,
     this.highlightText = '',
     this.highlightRange,
     this.permanentHighlightLine,
@@ -246,6 +254,8 @@ class TextBookInitial extends TextBookState {
     _SetProp(initialSearchResultLines),
     splitedView,
     showPageShapeView,
+    showFixedPageView,
+    resolveFixedPageDefault,
     hasExplicitCommentators,
     pinpointHighlightIndex,
     pinpointHighlightText,
@@ -290,12 +300,23 @@ class TextBookLoaded extends TextBookState {
   final double? lineHeight;
   final bool showSplitView;
   final bool showPageShapeView;
+  final bool showFixedPageView;
   final List<String> activeCommentators;
 
   /// האם המשתמש קבע את רשימת המפרשים או שהיא שוחזרה מבחירה שמורה.
   final bool hasExplicitCommentators;
   final List<CommentatorGroup> commentatorGroups;
   final List<String> availableCommentators;
+
+  /// כותרות שנשארות ברשימת הבחירה אף שאין להן קישור פתיר.
+  final Set<String> unresolvedCommentators;
+
+  Iterable<String> get availableCommentatorsForAutoOpen =>
+      unresolvedCommentators.isEmpty
+      ? availableCommentators
+      : availableCommentators.where(
+          (title) => !unresolvedCommentators.contains(title),
+        );
 
   /// טעינת רשימת המפרשים הסתיימה; מבחין בין ספר בלי מפרשים לרשימה שעוד נטענת.
   final bool commentatorsLoaded;
@@ -341,8 +362,8 @@ class TextBookLoaded extends TextBookState {
   /// העוגן הראשי של הבחירה — מניע גלילה, highlight, ניווט TOC ודיווח טעות.
   final int? selectedIndex;
 
-  /// יעד בקשת החיפוש האחרונה; המזהה מבדיל גם בין לחיצות על אותה תוצאה.
-  final ({int line, int requestId})? searchResultNavigation;
+  /// יעד החיפוש האחרון. בקשת אתחול יכולה להגיע גם משחזור כרטיסייה.
+  final ({int line, int requestId, bool isInitial})? searchResultNavigation;
 
   /// מזהה הבחירה הפעילה מקישור, להצגת המפרשים שמתחת לפסקה.
   final int linkSelectionRequestId;
@@ -425,10 +446,12 @@ class TextBookLoaded extends TextBookState {
     this.lineHeight,
     required this.showSplitView,
     this.showPageShapeView = false,
+    this.showFixedPageView = false,
     required this.activeCommentators,
     this.hasExplicitCommentators = false,
     required this.commentatorGroups,
     required this.availableCommentators,
+    this.unresolvedCommentators = const {},
     this.commentatorsLoaded = false,
     this.rareCommentators = const {},
     required this.links,
@@ -559,7 +582,10 @@ class TextBookLoaded extends TextBookState {
     return content[neighbour];
   }
 
-  /// מצב התצוגה הפעיל — קובע מאיזה חריץ נפתרות ההגדרות.
+  /// תצוגה המנהלת עמודים וטורים במקום רשימת קטעים רציפה.
+  bool get isPagedView => showPageShapeView || showFixedPageView;
+
+  /// חריץ מדיניות הטקסט; הפריסה הקבועה אינה משנה את מדיניות הטורים.
   TextView get activeView =>
       showPageShapeView ? TextView.pageShape : TextView.regular;
 
@@ -641,10 +667,12 @@ class TextBookLoaded extends TextBookState {
     bool? showLeftPane,
     bool? showSplitView,
     bool? showPageShapeView,
+    bool? showFixedPageView,
     List<String>? activeCommentators,
     bool? hasExplicitCommentators,
     List<CommentatorGroup>? commentatorGroups,
     List<String>? availableCommentators,
+    Set<String>? unresolvedCommentators,
     bool? commentatorsLoaded,
     Set<String>? rareCommentators,
     List<Link>? links,
@@ -671,7 +699,7 @@ class TextBookLoaded extends TextBookState {
     bool? continuousReadingMode,
     List<bool>? loadedLineFlags,
     int? selectedIndex,
-    ({int line, int requestId})? searchResultNavigation,
+    ({int line, int requestId, bool isInitial})? searchResultNavigation,
     bool clearSearchResultNavigation = false,
     int? linkSelectionRequestId,
     bool clearSelectedIndex = false,
@@ -714,9 +742,12 @@ class TextBookLoaded extends TextBookState {
     int? permanentHighlightLine,
     bool clearPermanentHighlight = false,
   }) {
-    final nextView = (showPageShapeView ?? this.showPageShapeView)
-        ? TextView.pageShape
-        : TextView.regular;
+    final nextFixedPage =
+        showFixedPageView ??
+        (showPageShapeView == true ? false : this.showFixedPageView);
+    final nextPageShape =
+        !nextFixedPage && (showPageShapeView ?? this.showPageShapeView);
+    final nextView = nextPageShape ? TextView.pageShape : TextView.regular;
     final bodySlot = TextDisplaySlot(
       target: TextTarget.body,
       view: nextView,
@@ -797,13 +828,16 @@ class TextBookLoaded extends TextBookState {
       lineHeight: clearLineHeight ? null : lineHeight ?? this.lineHeight,
       showLeftPane: showLeftPane ?? this.showLeftPane,
       showSplitView: showSplitView ?? this.showSplitView,
-      showPageShapeView: showPageShapeView ?? this.showPageShapeView,
+      showPageShapeView: nextPageShape,
+      showFixedPageView: nextFixedPage,
       activeCommentators: activeCommentators ?? this.activeCommentators,
       hasExplicitCommentators:
           hasExplicitCommentators ?? this.hasExplicitCommentators,
       commentatorGroups: commentatorGroups ?? this.commentatorGroups,
       availableCommentators:
           availableCommentators ?? this.availableCommentators,
+      unresolvedCommentators:
+          unresolvedCommentators ?? this.unresolvedCommentators,
       commentatorsLoaded: commentatorsLoaded ?? this.commentatorsLoaded,
       rareCommentators: rareCommentators ?? this.rareCommentators,
       links: links ?? this.links,
@@ -923,6 +957,7 @@ class TextBookLoaded extends TextBookState {
     showLeftPane,
     showSplitView,
     showPageShapeView,
+    showFixedPageView,
     // השוואה לפי תוכן (לא רק אורך) — אחרת החלפת מפרש אחד באחר באותו אורך
     // נבלעת ע"י השוואת ה-state והבחירה לא מתעדכנת.
     activeCommentators,
@@ -931,6 +966,7 @@ class TextBookLoaded extends TextBookState {
     divineNames,
     bookNotes,
     availableCommentators.length,
+    _SetProp(unresolvedCommentators),
     commentatorsLoaded,
     _SetProp(rareCommentators),
     links.length,

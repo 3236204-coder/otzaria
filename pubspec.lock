@@ -37,8 +37,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/file_picker_android"
-      ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
-      resolved-ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
+      ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      resolved-ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
       url: "https://github.com/Otzaria/flutter_file_picker"
     source: git
     version: "2.2.3-otzaria.1"
@@ -436,8 +436,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/file_picker_darwin"
-      ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
-      resolved-ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
+      ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      resolved-ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
       url: "https://github.com/Otzaria/flutter_file_picker"
     source: git
     version: "2.5.3-otzaria.1"
@@ -445,8 +445,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/file_picker_linux"
-      ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
-      resolved-ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
+      ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      resolved-ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
       url: "https://github.com/Otzaria/flutter_file_picker"
     source: git
     version: "2.0.6-otzaria.1"
@@ -462,8 +462,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/file_picker_web"
-      ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
-      resolved-ref: defe2a7000e0f56cabd133718e8426873ca0d6ee
+      ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      resolved-ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
       url: "https://github.com/Otzaria/flutter_file_picker"
     source: git
     version: "4.2.3-otzaria.1"
@@ -1372,8 +1372,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/pdfium_dart"
-      ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
-      resolved-ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
+      ref: "323ce855c64975218aa7bb4cda173c870064d741"
+      resolved-ref: "323ce855c64975218aa7bb4cda173c870064d741"
       url: "https://github.com/Otzaria/pdfrx"
     source: git
     version: "0.4.4"
@@ -1381,8 +1381,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/pdfium_flutter"
-      ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
-      resolved-ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
+      ref: "323ce855c64975218aa7bb4cda173c870064d741"
+      resolved-ref: "323ce855c64975218aa7bb4cda173c870064d741"
       url: "https://github.com/Otzaria/pdfrx"
     source: git
     version: "0.4.4"
@@ -1390,8 +1390,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/pdfrx"
-      ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
-      resolved-ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
+      ref: "323ce855c64975218aa7bb4cda173c870064d741"
+      resolved-ref: "323ce855c64975218aa7bb4cda173c870064d741"
       url: "https://github.com/Otzaria/pdfrx"
     source: git
     version: "3.2.0"
@@ -1399,8 +1399,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/pdfrx_engine"
-      ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
-      resolved-ref: "9de15bf11af63799d54c861abe5adb62dd05e458"
+      ref: "323ce855c64975218aa7bb4cda173c870064d741"
+      resolved-ref: "323ce855c64975218aa7bb4cda173c870064d741"
       url: "https://github.com/Otzaria/pdfrx"
     source: git
     version: "0.10.0"
@@ -1969,10 +1969,10 @@ packages:
     dependency: "direct main"
     description:
       name: tzurat_hadaf
-      sha256: "0f17798ec6fd4e52a254b2b7638ba4ffeed2cc8a6d0337a966ddbc080efd8a17"
+      sha256: "17e38c045ca81fe9687493c80f5a87ccafb61d93689a1d9c6eefb47a4dccc746"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.0"
+    version: "0.2.0"
   url_launcher:
     dependency: "direct main"
     description:
@@ -2177,10 +2177,11 @@ packages:
   windows_file_picker:
     dependency: "direct main"
     description:
-      name: windows_file_picker
-      sha256: cd1be37ada0abcfaa55bddb7410e8515844e35cd77669c35d9a28a15722299d8
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/file_picker_windows"
+      ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      resolved-ref: db4cfbe16323fd2d72e6721c0f92a4d473269791
+      url: "https://github.com/Otzaria/flutter_file_picker"
+    source: git
     version: "2.0.2"
   xdg_directories:
     dependency: transitive

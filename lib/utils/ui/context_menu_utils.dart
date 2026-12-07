@@ -5,9 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:otzaria/settings/engine/app_settings_store.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:otzaria/book_common/selection/selected_text_restore.dart'
+    show SourceSelection;
 import 'package:otzaria/book_protection/models/book_protection.dart';
 import 'package:otzaria/book_protection/repository/book_protection_repository.dart';
 import 'package:otzaria/book_protection/utils/copy_guard.dart';
+import 'package:otzaria/book_common/selection/commentary_selection.dart'
+    show CommentaryCopyGuard;
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:otzaria/core/messages/common_messages.dart';
 import 'package:otzaria/core/windowing/runner_window_channel.dart';
@@ -42,6 +46,7 @@ import 'package:otzaria/shortcuts/shortcut_validator.dart';
 import 'package:otzaria/widgets/misc/app_menu_exports.dart';
 import 'package:otzaria/widgets/misc/direct_link_menu_entries.dart';
 import 'package:otzaria/text_book/view/selection/selected_text_copy.dart';
+import 'package:otzaria/text_book/view/selection/selected_text_drag.dart';
 import 'package:otzaria/text_book/utils/reader_menu_entries.dart';
 import 'package:otzaria/utils/text/global_search_helper.dart';
 import 'package:otzaria_icons/otzaria_icons.dart';
@@ -588,6 +593,61 @@ class ContextMenuUtils {
     TextDisplayProfile displayProfile,
   ) => applyTextDisplayProfile(content, displayProfile);
 
+  /// התוכן ש-[copyFormattedText] מעתיק, בלי לגעת בלוח — לגרירת הטקסט
+  /// הנבחר מחלוניות המפרשים והקישורים אל אפליקציה אחרת (issue #6780).
+  /// ההגדרות נלכדות עכשיו, וההגבלה ([guard]) וההמרה רצות רק כשהגרירה
+  /// מתחילה.
+  static SelectedTextDragPreparation? captureFormattedTextDrag({
+    required BuildContext context,
+    required String plainText,
+    required double fontSize,
+    Link? link,
+    SourceSelection? source,
+    TextDisplayProfile? copyProfile,
+    Future<CommentaryCopyGuard?> Function()? guard,
+  }) {
+    if (plainText.trim().isEmpty) return null;
+    final settingsState = context.read<SettingsBloc>().state;
+    final textBookState = _maybeTextBookState(context);
+    return () async {
+      final multiItem = await guard?.call();
+      final resolvedProtection =
+          multiItem?.protection ??
+          (link == null
+              ? BookProtection.none
+              : await BookProtectionRepository.instance.forLink(link));
+      if (!ensureCopyAllowed(
+        resolvedProtection,
+        multiItem?.segmentCount ??
+            (link == null
+                ? countTextSegments(plainText)
+                : min(linkSegmentCount(link), countTextSegments(plainText))),
+      )) {
+        return null;
+      }
+      final content = await buildSelectedTextCopy(
+        plainText: plainText,
+        selectedIndex: link == null ? null : link.index2 - 1,
+        sourceContent: [plainText],
+        textBookState: textBookState,
+        settingsState: link == null
+            ? settingsState.copyWith(copyWithHeaders: 'none')
+            : settingsState,
+        headerBookOverride: link == null ? null : _targetBookFromLink(link),
+        copyProfile: copyProfile,
+        copyTarget: TextTarget.commentary,
+        source: source,
+      );
+      if (content == null) return null;
+      return (
+        plainText: content.plainText,
+        htmlText: content.htmlText,
+        fontFamily: settingsState.commentatorsFontFamily,
+        fontSize: fontSize,
+      );
+    };
+  }
+
   /// העתקת טקסט מעוצב (HTML) ללוח
   /// [removeNikud] — "העתק בלי ניקוד" (issue #851): מסיר ניקוד וטעמים
   /// מהעותק בלבד, בלי לגעת בתצוגה.
@@ -598,6 +658,7 @@ class ContextMenuUtils {
     required String? savedSelectedText,
     required double fontSize,
     Link? link,
+    SourceSelection? source,
     bool removeNikud = false,
     TextDisplayProfile? copyProfile,
     bool plainTextOnly = false,
@@ -646,6 +707,7 @@ class ContextMenuUtils {
         removeNikud: removeNikud,
         copyProfile: copyProfile,
         copyTarget: TextTarget.commentary,
+        source: source,
         plainTextOnly: plainTextOnly,
         protection: resolvedProtection,
         segmentCount: 1,
