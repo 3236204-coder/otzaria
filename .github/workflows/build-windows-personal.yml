@@ -132,6 +132,9 @@ jobs:
         # Generate the settings .g.dart files: search index + translation catalog.
         dart run tool/generate_search_index.dart
         dart run tool/generate_settings_l10n.dart
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        git diff --exit-code HEAD -- pubspec.lock
+        if ($LASTEXITCODE -ne 0) { throw 'Dependency preparation changed pubspec.lock; see diff above.' }
     - name: Bundle latest VC++ Redistributable runtime DLLs (app-local)
       shell: pwsh
       run: |
@@ -230,7 +233,7 @@ jobs:
         # קובץ הסמלים מפענח את פריימי ה-Dart (app.so+0x…) בדוחות התקיעה.
         New-Item -ItemType Directory -Force -Path build\dart-symbols | Out-Null
         $symbols = Join-Path $PWD 'build\dart-symbols\otzaria-dart-symbols-windows-x64.debug'
-        flutter build windows --release "--build-name=$env:BUILD_NAME" "--build-number=$env:BUILD_NUMBER" --verbose "--dart-define=OTZARIA_BUILD_COMMIT=$(git rev-parse --short=12 HEAD)" "--extra-gen-snapshot-options=--save-debugging-info=$symbols"
+        flutter build windows --release --no-pub "--build-name=$env:BUILD_NAME" "--build-number=$env:BUILD_NUMBER" --verbose "--dart-define=OTZARIA_BUILD_COMMIT=$(git rev-parse --short=12 HEAD)" "--extra-gen-snapshot-options=--save-debugging-info=$symbols"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $bundledSha = (Get-FileHash -Algorithm SHA256 -LiteralPath 'build\windows\x64\runner\Release\flutter_windows.dll').Hash.ToLowerInvariant()
         if ($bundledSha -ne $env:PATCHED_FLUTTER_DLL_SHA256) {
