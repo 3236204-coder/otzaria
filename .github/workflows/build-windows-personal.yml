@@ -1,9 +1,9 @@
 name: בניית מתקין אוצריא ל-Windows
 run-name: Otzaria ${{ inputs.version || '0.9.98.4' }} · Windows x64
 'on':
-  schedule:
-    - cron: '0 4 * * 0-6'
-      timezone: Asia/Jerusalem
+  push:
+    branches: [dev]
+    paths: [.github/workflows/personal-build-date.txt]
   workflow_dispatch:
     inputs:
       version:
