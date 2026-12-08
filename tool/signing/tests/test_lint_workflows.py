@@ -43,20 +43,21 @@ jobs:
   reconcile:
     if: github.repository == 'Otzaria/otzaria'
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: dev
           persist-credentials: false
   refresh_assistant:
     needs: reconcile
-    if: needs.reconcile.outputs.refresh == 'true'
+    if: needs.reconcile.outputs.refresh == 'true' && (needs.reconcile.outputs.signed == 'false' || (needs.reconcile.outputs.signed == 'true' && github.ref == 'refs/heads/dev' && vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true'))
+    environment: ${{ needs.reconcile.outputs.signed == 'true' && 'production-signing' || '' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: dev
           persist-credentials: false
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.reconcile.outputs.app_sha }}
           path: released-app
@@ -64,8 +65,8 @@ jobs:
           persist-credentials: false
       - name: Publish refreshed metadata
         env:
-          RELEASE_GPG_PRIVATE_SUBKEY: ${{ secrets.RELEASE_GPG_PRIVATE_SUBKEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+          RELEASE_GPG_PRIVATE_SUBKEY: ${{ needs.reconcile.outputs.signed == 'true' && secrets.RELEASE_GPG_PRIVATE_SUBKEY || '' }}
+          RELEASE_GPG_PASSPHRASE: ${{ needs.reconcile.outputs.signed == 'true' && secrets.RELEASE_GPG_PASSPHRASE || '' }}
           # The released metadata uses the production signer.
           SIGNING_ENVIRONMENT: production
         run: |
@@ -83,6 +84,13 @@ class LibrarySyncSecretsTest(unittest.TestCase):
         self.assertEqual(wf(L.LIBRARY_SYNC, LIBRARY_SYNC_OK), [])
         self.assertIn("secret-scope", rules(wf("other.yml", LIBRARY_SYNC_OK)))
 
+    def test_library_sync_still_requires_pinned_actions(self):
+        text = LIBRARY_SYNC_OK.replace(
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "actions/checkout@v7.0.1",
+        )
+        self.assertIn("pin", rules(wf(L.LIBRARY_SYNC, text)))
+
     def test_unreviewed_triggers_are_rejected(self):
         for event in ("pull_request", "pull_request_target", "workflow_run", "push", "'pull_request'"):
             with self.subTest(event=event):
@@ -97,6 +105,9 @@ class LibrarySyncSecretsTest(unittest.TestCase):
 
     def test_checkout_or_repository_scope_changes_are_rejected(self):
         for original, replacement in (
+            ("github.ref == 'refs/heads/dev'", "true"),
+            ("vars.SIGNING_USE_PRODUCTION_ENVIRONMENT == 'true'", "true"),
+            ("'production-signing' || ''", "''"),
             ("  refresh_assistant:", "  other_job:"),
             ("persist-credentials: false", "persist-credentials: true"),
             ("ref: dev", "ref: branch"),
@@ -118,7 +129,7 @@ class LibrarySyncSecretsTest(unittest.TestCase):
             ("        run: |", "        shell: custom-shell {0}\n        run: |"),
             ("refresh_release_metadata.py", "other.py"),
             ("secrets.RELEASE_GPG_PRIVATE_SUBKEY", "secrets.RELEASE_GPG_PASSPHRASE"),
-            ("          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}\n", ""),
+            ("          RELEASE_GPG_PASSPHRASE: ${{ needs.reconcile.outputs.signed == 'true' && secrets.RELEASE_GPG_PASSPHRASE || '' }}\n", ""),
             ("          SIGNING_ENVIRONMENT: production", "          THIRD_KEY: ${{ secrets.RELEASE_GPG_OTHER }}"),
         ):
             with self.subTest(replacement=replacement):
@@ -127,7 +138,7 @@ class LibrarySyncSecretsTest(unittest.TestCase):
 
     def test_a_second_secret_reference_is_rejected_outside_the_signer(self):
         for line in (
-            "          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}",
+            "          RELEASE_GPG_PASSPHRASE: ${{ needs.reconcile.outputs.signed == 'true' && secrets.RELEASE_GPG_PASSPHRASE || '' }}",
             "          HAVE_LINUX: ${{ secrets.LINUX_RPM_SIGNING_KEY != '' }}",
         ):
             with self.subTest(line=line):

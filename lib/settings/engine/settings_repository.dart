@@ -91,7 +91,6 @@ class SettingsRepository {
 
   /// הבחירה האחרונה במצב היד בצפיין ה-PDF — חלה על כל ספר שנפתח.
   static const String keyPdfHandMode = 'key-pdf-hand-mode';
-  static const String keyTalmudBavliOpenFormat = 'key-talmud-bavli-open-format';
   static const String keyOfflineMode = 'key-offline-mode';
   static const String keyDownloadsWifiOnly = 'key-downloads-wifi-only';
   static const String keyAutoSync = 'key-auto-sync';
@@ -210,7 +209,6 @@ class SettingsRepository {
   /// חבילות שנדחו במיקום האיסוף (JSON: שם ⇒ גודל ומועד של קובציה).
   static const String keyRejectedOfficialPackages =
       'key-rejected-official-packages';
-  static const String keyEnableHtmlLinks = 'key-enable-html-links';
   static const String keyPersonalNotesCollapsedByDefault =
       'key-personal-notes-collapsed';
   static const String keyCompactMenuMode = 'key-compact-menu-mode';
@@ -369,7 +367,6 @@ class SettingsRepository {
     keyEnablePerBookSettings,
     keyPdfBookViewByDefault,
     keyPdfHandMode,
-    keyTalmudBavliOpenFormat,
     keyOfflineMode,
     keyDownloadsWifiOnly,
     keyAutoSync,
@@ -416,7 +413,6 @@ class SettingsRepository {
     keyDeclinedOfficialLibraries,
     keyOfficialAdoptionAttempts,
     keyRejectedOfficialPackages,
-    keyEnableHtmlLinks,
     keyPersonalNotesCollapsedByDefault,
     keyCompactMenuMode,
     keyFullscreenAutoHideToolbar,
@@ -648,10 +644,6 @@ class SettingsRepository {
         keyPdfBookViewByDefault,
         defaultValue: false,
       ),
-      'talmudBavliOpenFormat': _settings.getValue<String>(
-        keyTalmudBavliOpenFormat,
-        defaultValue: 'text',
-      ),
       'isOfflineMode': _settings.getValue<bool>(
         keyOfflineMode,
         defaultValue: false,
@@ -662,10 +654,6 @@ class SettingsRepository {
       ),
       'softwareAndBookUpdatesEnabled': _settings.getValue<bool>(
         keySoftwareAndBookUpdatesEnabled,
-        defaultValue: true,
-      ),
-      'enableHtmlLinks': _settings.getValue<bool>(
-        keyEnableHtmlLinks,
         defaultValue: true,
       ),
       'personalNotesCollapsedByDefault': _settings.getValue<bool>(
@@ -1052,10 +1040,6 @@ class SettingsRepository {
     await _settings.setValue(keyPdfBookViewByDefault, value);
   }
 
-  Future<void> updateTalmudBavliOpenFormat(String value) async {
-    await _settings.setValue(keyTalmudBavliOpenFormat, value);
-  }
-
   Future<void> updateDownloadsWifiOnly(bool value) async {
     await _settings.setValue(keyDownloadsWifiOnly, value);
   }
@@ -1066,10 +1050,6 @@ class SettingsRepository {
 
   Future<void> updateSoftwareAndBookUpdatesEnabled(bool value) async {
     await _settings.setValue(keySoftwareAndBookUpdatesEnabled, value);
-  }
-
-  Future<void> updateEnableHtmlLinks(bool value) async {
-    await _settings.setValue(keyEnableHtmlLinks, value);
   }
 
   Future<void> updatePersonalNotesCollapsedByDefault(bool value) async {
@@ -1525,7 +1505,6 @@ class SettingsRepository {
     await _settings.setValue(keySearchShowPreview, true);
     await _settings.setValue(keyEnablePerBookSettings, false);
     await _settings.setValue(keyPdfBookViewByDefault, false);
-    await _settings.setValue(keyTalmudBavliOpenFormat, 'text');
     await _settings.setValue(keySoftwareAndBookUpdatesEnabled, true);
     await _settings.setValue(keyErrorReportSenderEmail, '');
     await _settings.setValue(keyQueueErrorReportsWhenOffline, true);

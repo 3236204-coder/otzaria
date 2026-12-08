@@ -105,6 +105,8 @@ import 'package:otzaria/settings/settings_exports.dart';
 import 'package:otzaria/library_update/bloc/library_update_bloc.dart';
 import 'package:otzaria/library_update/library_update_work_status.dart';
 import 'package:otzaria/library_update/changes_notes/library_changes_notes.dart';
+import 'package:otzaria/library_update/mirror/library_mirror_update_coordinator.dart';
+import 'package:otzaria/library_update/mirror/library_mirror_update_results_log.dart';
 import 'package:otzaria/plugins/services/plugin_install_results_log.dart';
 import 'package:otzaria/plugins/services/plugin_install_report_service.dart';
 import 'package:otzaria/theme/app_motion.dart';
@@ -522,16 +524,17 @@ class MainWindowScreenState extends State<MainWindowScreen>
 
   /// `buildWhen` עבור `BlocBuilder<PluginSystemBloc, PluginSystemState>` —
   /// בנוי מחדש רק כשרשימת מזהי התוספים המוצמדים-לסרגל משתנה (סינון יציב).
-  static bool _pinnedNavRailIdsChanged(
+  @visibleForTesting
+  static bool pinnedNavRailIdsChanged(
     PluginSystemState prev,
     PluginSystemState curr,
   ) {
+    // מצבי ביניים (דיאלוג הרשאות, טעינה) אינם "אין תוספים" - הסרגל נשאר כפי שהיה.
+    if (curr is! PluginSystemLoaded) return false;
     final prevPlugins = prev is PluginSystemLoaded
         ? prev.pluginsPinnedToNavRail
         : const <InstalledPlugin>[];
-    final currPlugins = curr is PluginSystemLoaded
-        ? curr.pluginsPinnedToNavRail
-        : const <InstalledPlugin>[];
+    final currPlugins = curr.pluginsPinnedToNavRail;
     if (prevPlugins.length != currPlugins.length) return true;
     for (var i = 0; i < prevPlugins.length; i++) {
       final p = prevPlugins[i];
@@ -554,17 +557,12 @@ class MainWindowScreenState extends State<MainWindowScreen>
               )
               .length
         : -1;
-    final currVisible = curr is PluginSystemLoaded
-        ? curr.plugins
-              .where(
-                (p) =>
-                    p.enabled &&
-                    p.showInTools &&
-                    p.hasToolPage &&
-                    !p.pinnedToNavRail,
-              )
-              .length
-        : -1;
+    final currVisible = curr.plugins
+        .where(
+          (p) =>
+              p.enabled && p.showInTools && p.hasToolPage && !p.pinnedToNavRail,
+        )
+        .length;
     return prevVisible != currVisible;
   }
 
@@ -1091,6 +1089,37 @@ class MainWindowScreenState extends State<MainWindowScreen>
     await _tourCubit.stream.firstWhere((state) => !state.isActive);
   }
 
+  Future<bool> _confirmLibraryMirrorUpdate(String mirrorPath) async {
+    if (!mounted) return false;
+    final confirmed = await showTwoActionsDialog(
+      context: context,
+      title: LibraryMessages.mirrorUpdateConfirmTitle,
+      content: LibraryMessages.mirrorUpdateConfirmBody(mirrorPath),
+      confirmText: LibraryMessages.mirrorUpdateConfirm,
+    );
+    return confirmed == true;
+  }
+
+  /// מסתיים כשהספרייה נטענה ואומתה בעלייה; `false` כשאין ספרייה מותקנת או
+  /// שלא נטענה תוך כמה דקות, כדי שהמבקש לא ימתין לעולם.
+  Future<bool> _whenLibraryReadyForUpdate() => _libraryReadyForUpdate().timeout(
+    const Duration(minutes: 2),
+    onTimeout: () => false,
+  );
+
+  Future<bool> _libraryReadyForUpdate() async {
+    await startupRecoveryVerified;
+    if (!mounted) return false;
+    final navigation = context.read<NavigationBloc>();
+    final loaded = navigation.state.hasCheckedLibrary
+        ? navigation.state
+        : await navigation.stream.firstWhere(
+            (s) => s.hasCheckedLibrary,
+            orElse: () => navigation.state,
+          );
+    return mounted && loaded.hasCheckedLibrary && !loaded.isLibraryEmpty;
+  }
+
   /// מריץ את עדכון הספרייה וממתין לסיומו, כולל ריענון הספרייה שאחריו.
   Future<void> _runStartupLibraryUpdate(
     library_model.Library library, {
@@ -1507,6 +1536,14 @@ class MainWindowScreenState extends State<MainWindowScreen>
             message: rejected.reason,
           );
         }
+        final rejectedMirror = ExternalUriRouter.rejectedMirrorUpdate(uri);
+        if (rejectedMirror != null) {
+          await LibraryMirrorUpdateResultsLog.instance.append(
+            requestId: rejectedMirror.requestId,
+            outcome: LibraryMirrorUpdateOutcome.rejected,
+            message: rejectedMirror.reason,
+          );
+        }
         return false;
       }
 
@@ -1780,6 +1817,13 @@ class MainWindowScreenState extends State<MainWindowScreen>
           RefreshLibrary(requestIds: {requestId}),
         );
         return true;
+      case UpdateLibraryFromMirrorAction():
+        return LibraryMirrorUpdateCoordinator(
+          bloc: context.read<LibraryUpdateBloc>(),
+          confirm: _confirmLibraryMirrorUpdate,
+          whenLibraryReady: _whenLibraryReadyForUpdate,
+          showError: UiSnack.showError,
+        ).handle(action);
       case OpenDailyPageAction():
         await _calendarCubit.initialized;
         if (!mounted) return false;
@@ -3252,6 +3296,7 @@ class MainWindowScreenState extends State<MainWindowScreen>
                   unawaited(
                     LibraryChangesNotes.instance.afterLibraryUpdate(
                       state.appliedReleaseTags,
+                      fetch: !context.read<LibraryUpdateBloc>().isMirrorRun,
                     ),
                   );
                 }
@@ -3451,7 +3496,7 @@ class MainWindowScreenState extends State<MainWindowScreen>
               final item = libraryUpdateWorkStatusItem(
                 state,
                 onRetry: () => context.read<LibraryUpdateBloc>().add(
-                  const StartLibraryUpdate(),
+                  const RetryLibraryUpdate(),
                 ),
                 onChooseDelta: () => context.read<LibraryUpdateBloc>().add(
                   const ConfirmHeavyDelta(),
@@ -4427,7 +4472,7 @@ class MainWindowScreenState extends State<MainWindowScreen>
       color: AppSurfaces.navPanelBackground(context),
       surfaceTintColor: Colors.transparent,
       child: BlocBuilder<PluginSystemBloc, PluginSystemState>(
-        buildWhen: _pinnedNavRailIdsChanged,
+        buildWhen: pinnedNavRailIdsChanged,
         builder: (context, pluginState) {
           final settingsState = context.select<SettingsBloc, SettingsState>(
             (b) => b.state,
@@ -4495,7 +4540,7 @@ class MainWindowScreenState extends State<MainWindowScreen>
   /// סרגל הניווט התחתון (מצב גובה), עם אותם יעדים כמו העמודה.
   Widget _buildBottomNavBar(NavigationState state) =>
       BlocBuilder<PluginSystemBloc, PluginSystemState>(
-        buildWhen: _pinnedNavRailIdsChanged,
+        buildWhen: pinnedNavRailIdsChanged,
         builder: (context, pluginState) {
           final settingsState = context.select<SettingsBloc, SettingsState>(
             (b) => b.state,

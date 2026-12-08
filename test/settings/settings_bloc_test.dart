@@ -232,12 +232,9 @@ void main() {
                 mockSettings['enablePerBookSettings'] as bool,
             pdfBookViewByDefault:
                 mockSettings['pdfBookViewByDefault'] as bool? ?? false,
-            talmudBavliOpenFormat:
-                mockSettings['talmudBavliOpenFormat'] as String? ?? 'text',
             isOfflineMode: mockSettings['isOfflineMode'] as bool? ?? false,
             softwareAndBookUpdatesEnabled:
                 mockSettings['softwareAndBookUpdatesEnabled'] as bool? ?? true,
-            enableHtmlLinks: mockSettings['enableHtmlLinks'] as bool? ?? true,
             personalNotesCollapsedByDefault:
                 mockSettings['personalNotesCollapsedByDefault'] as bool? ??
                 true,

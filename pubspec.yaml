@@ -119,23 +119,21 @@ dependencies:
   googleapis_auth: ^2.4.0
   characters: ^1.4.1
   collection: ^1.19.1
-  # semantic.embed מעל #107 (כולל #104); בינאריים חתומים לפי hash ה-crate.
   # ה-runtime של גשר Rust חייב להתאים ל-ABI של מנוע החיפוש.
   flutter_rust_bridge: "2.13.0"
-  # TODO: לחזור לגרסה רשמית הכוללת Otzaria/otzaria_search_engine#110.
-  otzaria_search_engine:
-    git:
-      url: https://github.com/Otzaria/otzaria_search_engine
-      ref: ee0555d14522fdf836cfd0aed52368aea6f6955c
+  otzaria_search_engine: 7.6.0
   # חוזה הדיווחים מול השרת, משותף עם "עדכוני אוצריא" (Dart טהור).
   otzaria_report_contract:
     path: packages/otzaria_report_contract
   # Database-backed page view (lib/tzurat_hadaf).
-  tzurat_hadaf: ^0.2.0
+  tzurat_hadaf:
+    git:
+      url: https://github.com/Otzaria/tzurat_hadaf
+      ref: da2ed144d665dd9fdc49fe3872a603066d9c5fdf
   seforim_library_updater:
     git:
       url: https://github.com/Otzaria/otzaria_library_updater
-      ref: e873c68795b7fb99a3367f2aa040017ec50ea953
+      ref: 3c8460fbd8f640e5a37823c73ac69b2ef7ccd72d
   # הפורק מסנן הודעות חלון לפי HWND, כדי שמצב החלון הראשי לא יחול על חלונות
   # נוספים, ומקבע את קצוות שינוי הגודל לפי המסך תחת RTL (#3187). ב-master של
   # upstream הקוד הזה הוסר (שכתוב לקראת 0.6.0, שטרם שוחרר).
@@ -175,7 +173,7 @@ dependencies:
   flutter_inappwebview:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview
   # נדרש ישירות עבור WindowsFileDropManager (גרירת קבצים אל החלון).
   flutter_inappwebview_windows: any
@@ -190,22 +188,22 @@ dependency_overrides:
   pdfrx:
     git:
       url: https://github.com/Otzaria/pdfrx
-      ref: 323ce855c64975218aa7bb4cda173c870064d741
+      ref: 862ba1017fce89e427f8e68a9354f36052bfee64
       path: packages/pdfrx
   pdfrx_engine:
     git:
       url: https://github.com/Otzaria/pdfrx
-      ref: 323ce855c64975218aa7bb4cda173c870064d741
+      ref: 862ba1017fce89e427f8e68a9354f36052bfee64
       path: packages/pdfrx_engine
   pdfium_dart:
     git:
       url: https://github.com/Otzaria/pdfrx
-      ref: 323ce855c64975218aa7bb4cda173c870064d741
+      ref: 862ba1017fce89e427f8e68a9354f36052bfee64
       path: packages/pdfium_dart
   pdfium_flutter:
     git:
       url: https://github.com/Otzaria/pdfrx
-      ref: 323ce855c64975218aa7bb4cda173c870064d741
+      ref: 862ba1017fce89e427f8e68a9354f36052bfee64
       path: packages/pdfium_flutter
   # TODO: לחזור לגרסה רשמית הכוללת את dart-lang/labs#386–392.
   timezone:
@@ -313,33 +311,33 @@ dependency_overrides:
   flutter_inappwebview_windows:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_windows
   flutter_inappwebview_platform_interface:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_platform_interface
   flutter_inappwebview_ios:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_ios
   flutter_inappwebview_macos:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_macos
   flutter_inappwebview_linux:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_linux
   # הגרסה שב-pub.dev קוראת ל-setStatusBarColor שהוצא משימוש ב-Android 15.
   flutter_inappwebview_android:
     git:
       url: https://github.com/Otzaria/flutter_inappwebview
-      ref: d56dcc4ebe62de7d95ac3f5130ce60fbf906828d
+      ref: 72254eddef3a1e38a5c9331bbcb7bbf89602766d
       path: flutter_inappwebview_android
 
   # Retain platform behavior still missing from the stable upstream packages.

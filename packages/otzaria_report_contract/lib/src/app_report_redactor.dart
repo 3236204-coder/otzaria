@@ -1,11 +1,14 @@
 import 'dart:io';
+import 'dart:isolate';
 
 /// מסתיר מידע אישי בדיווח לפני שהוא יוצא מהמחשב: תיקיית הפרופיל, שם המשתמש
 /// במערכת וכתובות מייל. פונקציה טהורה — הסביבה מוזרקת.
 class AppReportRedactor {
   AppReportRedactor({required Map<String, String> environment})
-    : _profilePatterns = _buildProfilePatterns(environment),
-      _userPattern = _buildUserPattern(environment);
+    : _environment = {
+        for (final key in const ['USERPROFILE', 'HOME', 'USERNAME', 'USER'])
+          key: ?environment[key],
+      };
 
   /// לפי משתני הסביבה של התהליך הנוכחי.
   factory AppReportRedactor.fromPlatform() {
@@ -85,8 +88,14 @@ class AppReportRedactor {
   static bool _isLocal(int c) =>
       _isLabel(c) || c == 0x2E || c == 0x5F || c == 0x25 || c == 0x2B;
 
-  final List<RegExp> _profilePatterns;
-  final RegExp? _userPattern;
+  final Map<String, String> _environment;
+
+  // נבנים בשימוש הראשון: בנייה ראשונה של RegExp יוניקוד מאתחלת ICU, ורוב
+  // המשחירים נוצרים על ה-UI אבל רצים ב-isolate.
+  late final List<RegExp> _profilePatterns = _buildProfilePatterns(
+    _environment,
+  );
+  late final RegExp? _userPattern = _buildUserPattern(_environment);
 
   String redactText(String text) {
     if (text.isEmpty) return text;
@@ -98,6 +107,22 @@ class AppReportRedactor {
     if (user != null) result = result.replaceAll(user, userPlaceholder);
     return result;
   }
+
+  Future<String> redactTextInBackground(String text) =>
+      text.isEmpty ? Future.value(text) : _redactTextInIsolate(this, text);
+
+  static Future<String> _redactTextInIsolate(
+    AppReportRedactor redactor,
+    String text,
+  ) => Isolate.run(() => redactor.redactText(text));
+
+  Future<Object?> redactJsonInBackground(Object? value) =>
+      _redactJsonInIsolate(this, value);
+
+  static Future<Object?> _redactJsonInIsolate(
+    AppReportRedactor redactor,
+    Object? value,
+  ) => Isolate.run(() => redactor.redactJson(value));
 
   /// מחיל את ההסתרה על כל מחרוזת במבנה JSON, כולל מפתחות של מפות.
   Object? redactJson(Object? value) {
