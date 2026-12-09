@@ -10,7 +10,7 @@ run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
         description: איזו גרסת אוצריא לבנות?
         required: true
         type: string
-        default: 0.9.98.4
+        default: 0.9.99
 permissions:
   contents: read
 jobs:
