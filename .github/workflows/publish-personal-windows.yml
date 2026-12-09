@@ -36,9 +36,16 @@ jobs:
           test -n "$artifact"
           gh api "repos/$REPO/actions/artifacts/$artifact/zip" > otzaria-windows-x64.zip
           unzip -tq otzaria-windows-x64.zip
-          unzip -Z1 otzaria-windows-x64.zip | grep -Ex 'otzaria-[0-9.]+-windows\.exe'
+          installer=$(unzip -Z1 otzaria-windows-x64.zip | grep -Ex 'otzaria-[0-9.]+-windows\.exe')
+          [[ "$installer" != *$'\n'* ]]
+          unzip -p otzaria-windows-x64.zip "$installer" > otzaria-windows-x64.exe
+          test -s otzaria-windows-x64.exe
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" otzaria-windows-x64.zip --repo "$REPO" --clobber
+            gh release upload "$TAG" otzaria-windows-x64.zip otzaria-windows-x64.exe --repo "$REPO" --clobber
           else
-            gh release create "$TAG" otzaria-windows-x64.zip --repo "$REPO" --target dev --prerelease --latest=false --title "אוצריא ל-Windows — הבנייה האחרונה" --notes "המתקין מתעדכן אחרי בנייה ידנית או יומית מוצלחת."
+            gh release create "$TAG" otzaria-windows-x64.zip otzaria-windows-x64.exe --repo "$REPO" --target dev --prerelease --latest=false --title "אוצריא ל-Windows — הבנייה האחרונה" --notes "המתקין מתעדכן אחרי בנייה ידנית או יומית מוצלחת."
           fi
+          expected="sha256:$(sha256sum otzaria-windows-x64.exe | cut -d' ' -f1)"
+          published=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "otzaria-windows-x64.exe") | .digest')
+          [[ "$published" == "$expected" ]]
+          echo "Verified $installer from run $run ($expected)" >> "$GITHUB_STEP_SUMMARY"
