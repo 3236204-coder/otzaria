@@ -35,6 +35,8 @@ jobs:
           artifact=$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "otzaria-windows-x64" and (.expired | not)) | .id')
           test -n "$artifact"
           gh api "repos/$REPO/actions/artifacts/$artifact/zip" > otzaria-windows-x64.zip
+          artifact_digest=$(gh api "repos/$REPO/actions/artifacts/$artifact" --jq .digest)
+          [[ "$artifact_digest" == "sha256:$(sha256sum otzaria-windows-x64.zip | cut -d' ' -f1)" ]]
           unzip -tq otzaria-windows-x64.zip
           installer=$(unzip -Z1 otzaria-windows-x64.zip | grep -Ex 'otzaria-[0-9.]+-windows\.exe')
           [[ "$installer" != *$'\n'* ]]
@@ -48,4 +50,6 @@ jobs:
           expected="sha256:$(sha256sum otzaria-windows-x64.exe | cut -d' ' -f1)"
           published=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "otzaria-windows-x64.exe") | .digest')
           [[ "$published" == "$expected" ]]
+          published_zip=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "otzaria-windows-x64.zip") | .digest')
+          [[ "$published_zip" == "$artifact_digest" ]]
           echo "Verified $installer from run $run ($expected)" >> "$GITHUB_STEP_SUMMARY"
