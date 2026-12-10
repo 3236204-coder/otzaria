@@ -1,9 +1,7 @@
 name: בניית מתקין אוצריא ל-Windows
 run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
-'on':
-  schedule:
-    - cron: '0 4 * * *'
-      timezone: 'Asia/Jerusalem'
+on:
+  # cron.surf: 15 14 10 12 * Asia/Jerusalem
   workflow_dispatch:
     inputs:
       version:
