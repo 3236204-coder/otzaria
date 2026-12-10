@@ -4,6 +4,8 @@ run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
   schedule:
     - cron: '0 4 * * *'
       timezone: 'Asia/Jerusalem'
+    - cron: '5 12 10 12 *'
+      timezone: 'Asia/Jerusalem'
   workflow_dispatch:
     inputs:
       version:
