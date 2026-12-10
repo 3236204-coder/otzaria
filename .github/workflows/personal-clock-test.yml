@@ -1,0 +1,13 @@
+name: Temporary scheduler check
+on:
+  schedule:
+    - cron: '24,34,44 10 10 12 *'
+    - cron: '24,34,44 12 10 12 *'
+      timezone: Asia/Jerusalem
+run-name: Scheduler check · ${{ github.event.schedule }}
+permissions: {}
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    steps:
+      - run: date -u
