@@ -1,7 +1,6 @@
 name: בניית מתקין אוצריא ל-Windows
 run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
 on:
-  # cron.surf: 15 14 10 12 * Asia/Jerusalem
   workflow_dispatch:
     inputs:
       version:
@@ -9,6 +8,7 @@ on:
         required: true
         type: string
         default: 0.9.99
+  # cron.surf: 0 4 * * * Asia/Jerusalem
 permissions:
   contents: read
 jobs:
