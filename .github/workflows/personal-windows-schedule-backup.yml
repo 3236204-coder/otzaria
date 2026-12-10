@@ -31,7 +31,8 @@ jobs:
         run: |
           set -euo pipefail
           workflow=build-windows-personal.yml
-          since=$(date -d "$(date +%F) 04:00:00" -u +%FT%TZ)
+          start=$(date -d "$(date +%F) 04:00:00" +%s)
+          since=$(date -u -d "@$start" +%FT%TZ)
           endpoint="repos/$REPO/actions/workflows/$workflow"
           runs=$(gh api --method GET "$endpoint/runs" -f branch=dev -f "created=>=$since" -F per_page=100)
           existing=$(jq -r '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")][0].html_url // empty' <<< "$runs")
