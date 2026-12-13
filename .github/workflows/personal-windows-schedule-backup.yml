@@ -1,7 +1,11 @@
 name: Daily Windows build fallback
 on:
   schedule:
-    - cron: '17 4,5 * * *'
+    - cron: '0 4 * * *'
+      timezone: 'Asia/Jerusalem'
+    - cron: '17,47 4,5 * * *'
+      timezone: 'Asia/Jerusalem'
+    - cron: '23 7,19 * * *'
       timezone: 'Asia/Jerusalem'
   push:
     branches: [dev]
@@ -32,6 +36,10 @@ jobs:
           set -euo pipefail
           workflow=build-windows-personal.yml
           start=$(date -d "$(date +%F) 04:00:00" +%s)
+          if (( $(date +%s) < start )); then
+            echo "Before 04:00 Jerusalem; waiting for today's schedule." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           since=$(date -u -d "@$start" +%FT%TZ)
           endpoint="repos/$REPO/actions/workflows/$workflow"
           runs=$(gh api --method GET "$endpoint/runs" -f branch=dev -f "created=>=$since" -F per_page=100)
