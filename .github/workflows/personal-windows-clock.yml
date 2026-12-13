@@ -1,8 +1,5 @@
 name: Windows build clock
 on:
-  push:
-    branches: [dev]
-    paths: [.github/workflows/personal-windows-clock.yml]
   workflow_dispatch:
   # cron.surf: 0 4 * * * Asia/Jerusalem
 
@@ -11,87 +8,5 @@ permissions:
 
 jobs:
   daily:
-    if: github.event_name == 'workflow_dispatch' && github.repository == '3236204-coder/otzaria' && github.ref == 'refs/heads/dev'
+    if: github.repository == '3236204-coder/otzaria' && github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/personal-windows-schedule-backup.yml
-  verify_cached_plugins:
-    if: github.event_name == 'push'
-    permissions:
-      contents: read
-    runs-on: windows-2025
-    timeout-minutes: 8
-    env:
-      VERSION: '0.9.99'
-      BUILD_NUMBER: '99900'
-    steps:
-    - uses: actions/checkout@v7.0.1
-      with:
-        ref: cea6420e30080aef88e4b53fe9dc2f3ab2f25ac4
-        persist-credentials: false
-    - name: Download bundled plugins for installers
-      shell: pwsh
-      id: plugins
-      run: |
-        function Invoke-WebRequest {
-          $errorRecord = [System.Management.Automation.ErrorRecord]::new(
-            [System.InvalidOperationException]::new('Simulated store closure'),
-            'StoreClosed', [System.Management.Automation.ErrorCategory]::ResourceUnavailable, $null)
-          $errorRecord.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":"shabbat"}')
-          throw $errorRecord
-        }
-        # The upstream store client reads the package version from the working copy.
-        $spec = (Resolve-Path pubspec.yaml).Path
-        $original = [IO.File]::ReadAllBytes($spec)
-        $yaml = [IO.File]::ReadAllText($spec)
-        $versionLine = [regex]'(?m)^version:[^\r\n]*'
-        if ($versionLine.Matches($yaml).Count -ne 1) { throw 'Expected one package version' }
-        try {
-          [IO.File]::WriteAllText($spec, $versionLine.Replace($yaml, "version: $env:VERSION+$env:BUILD_NUMBER"))
-          & .\installer\download_bundled_plugins.ps1 -Platform windows
-        } catch {
-          $closure = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue
-          if ($closure.error -ne 'shabbat') { throw }
-          Write-Host "::notice::Plugin store is closed. Restoring the last matching validated bundle."
-          Remove-Item installer/bundled_plugins -Recurse -Force -ErrorAction SilentlyContinue
-          "closed=true" >> $env:GITHUB_OUTPUT
-        } finally {
-          [IO.File]::WriteAllBytes($spec, $original)
-        }
-    - name: Restore bundled plugins while the store is closed
-      if: steps.plugins.outputs.closed == 'true'
-      id: restore_plugins
-      uses: actions/cache/restore@v4
-      with:
-        path: installer/bundled_plugins
-        key: win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: |
-          win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-
-    - name: Verify that a cached bundle was available
-      if: steps.plugins.outputs.closed == 'true'
-      shell: pwsh
-      run: |
-        if (!(Test-Path installer/bundled_plugins/*.otzplugin)) {
-          throw 'Plugin store is closed and no matching plugin bundle is cached.'
-        }
-    - name: Verify restored plugin manifests and original package metadata
-      if: always()
-      shell: pwsh
-      env:
-        RESTORE_CLOSED: ${{ steps.plugins.outputs.closed }}
-        RESTORE_RESULT: ${{ steps.restore_plugins.outcome }}
-      run: |
-        if ($env:RESTORE_CLOSED -ne 'true' -or $env:RESTORE_RESULT -ne 'success') {
-          throw 'The production closure and restore path was not exercised.'
-        }
-        git diff --exit-code -- pubspec.yaml
-        if ($LASTEXITCODE) { throw 'Package metadata changed' }
-        $files = @(Get-ChildItem installer/bundled_plugins/*.otzplugin -ErrorAction Stop)
-        if ($files.Count -eq 0) { throw 'No restored files' }
-        foreach ($file in $files) {
-          $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
-          try {
-            $reader = [IO.StreamReader]::new($zip.GetEntry('manifest.json').Open())
-            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($manifest.id -cne $file.BaseName) { throw "Manifest id mismatch in $($file.Name)" }
-          } finally { $zip.Dispose() }
-        }
-        Write-Host "Validated $($files.Count) restored plugin archives"
