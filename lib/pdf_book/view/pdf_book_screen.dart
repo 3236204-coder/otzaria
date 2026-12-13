@@ -153,6 +153,7 @@ import 'package:otzaria/widgets/navigation/nav_panel_search.dart';
 import 'package:otzaria/widgets/navigation/nav_side_panel.dart';
 import 'package:otzaria/theme/theme_exports.dart';
 import 'package:otzaria/widgets/navigation/app_top_bar.dart';
+import 'package:otzaria/workspaces/workspace_scope.dart';
 
 export 'package:otzaria/pdf_book/utils/pdf_book_layout.dart';
 export 'package:otzaria/pdf_book/utils/pdf_context_menu_builders.dart';
@@ -304,6 +305,9 @@ class _PdfBookScreenState extends State<PdfBookScreen>
   int? _interactiveTargetPage;
   bool _pdfViewerSuspended = false;
   bool _bookHasCommentaryLinks = false;
+
+  /// בלי ספר טקסט מלווה (למשל PDF אישי) אין לספר מפרשים בכלל (issue #7150).
+  bool _hasCompanionTextBook = true;
 
   final PdfPaneToggleAnchor _paneToggleAnchor = PdfPaneToggleAnchor();
   final _openingNavPaneSizeDelegate = PdfOpeningNavPaneSizeDelegateProvider();
@@ -1189,7 +1193,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
     return buildPdfContextMenuEntries(
       commentatorChildren: commentatorChildren,
       hasRelevantCommentators: relevantCommentators.isNotEmpty,
-      canSelectCommentators: shouldShowSelectEntry,
+      canSelectCommentators: _hasCompanionTextBook && shouldShowSelectEntry,
       linksEntry: buildPdfLinksContextMenuEntry(
         relevantLinks: relevantLinks,
         showOpenLinksPaneEntry: showOpenLinksPaneEntry,
@@ -4074,6 +4078,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
 
       final textBook =
           library.getCompanionBook(widget.tab.book, TextBook) as TextBook?;
+      _hasCompanionTextBook = textBook != null;
 
       if (textBook != null) {
         final provider = LibraryProviderManager.instance.getProviderForBook(
@@ -5786,9 +5791,11 @@ class _PdfBookScreenState extends State<PdfBookScreen>
       ActionButtonData.simple(
         icon: FluentIcons.open_24_regular,
         tooltip: 'פתח כרטיסיית מפרשים',
-        onPressed: () => context.read<TabsBloc>().add(
-          AddTab(PdfCommentatorsTab.of(widget.tab), insertAdjacent: true),
-        ),
+        onPressed: _hasCompanionTextBook
+            ? () => context.read<TabsBloc>().add(
+                AddTab(PdfCommentatorsTab.of(widget.tab), insertAdjacent: true),
+              )
+            : null,
         compact: isCompact,
         actionId: ToolbarActionId.openCommentatorsTab,
       ),
@@ -6208,6 +6215,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
         ref: ref,
         book: widget.tab.book,
         index: index,
+        workspaceId: activeWorkspaceIdOf(context),
       );
       if (mounted) {
         UiSnack.show(

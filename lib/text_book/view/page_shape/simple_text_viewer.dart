@@ -572,7 +572,7 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
   int? _selectionPointerLineIndex;
   final DictionaryLookupRepository _dictionaryLookupRepository =
       DictionaryLookupRepository.instance;
-  final ParagraphCommentatorsCache _paragraphCommentatorsCache =
+  ParagraphCommentatorsCache _paragraphCommentatorsCache =
       ParagraphCommentatorsCache();
   List<Link>? _anchorStyleSourceLinks;
   Map<String, int> _anchorStyleCache = const {};
@@ -583,7 +583,7 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
   int _commentaryNotesLoadGeneration = 0;
 
   Map<int, String> _sectionMarkersByLine = const {};
-  Map<int, List<String>> _sectionHeadingsByLine = const {};
+  Map<int, List<InlineSectionHeading>> _sectionHeadingsByLine = const {};
   int _sectionMarksGeneration = 0;
   StreamSubscription<String>? _notesChangesSubscription;
 
@@ -1501,6 +1501,9 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
       // ה-State עלול להישמר במעבר ספר — מטמון ה"מפרשים הנוספים" ממופה לפי
       // שורה בלבד, ולכן חייב להתאפס כדי לא להחזיר מפרשים של הספר הקודם.
       _siblingController?.clear();
+      _paragraphCommentatorsCache.dispose();
+      _paragraphCommentatorsCache = ParagraphCommentatorsCache();
+      LinkPreviewOverlay.dismiss(window: _previewWindow);
       _sectionMarkersByLine = const {};
       _sectionHeadingsByLine = const {};
       _loadSectionMarks();
@@ -2012,13 +2015,39 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
     }
 
     final handled = widget.isMainText
-        ? _handleNavigationLogicalKey(
-            event,
-            isAltPressed: ShortcutHelper.isAltModifierPressed,
-            isShiftPressed: isShiftPressed,
-          )
+        ? _handleReaderShortcutKey(event) ||
+              _handleNavigationLogicalKey(
+                event,
+                isAltPressed: ShortcutHelper.isAltModifierPressed,
+                isShiftPressed: isShiftPressed,
+              )
         : !widget.useInternalScroll && _scrollCommentaryByKey(event.logicalKey);
     return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  /// מקשי אזור הקריאה (ברירת מחדל ←/→ לקטע, Ctrl+←/→ לדף/פרק), כמו בתצוגה
+  /// המשולבת: מגלגלים את אותו notifier שהמסך מאזין לו.
+  bool _handleReaderShortcutKey(KeyEvent event) {
+    final tab = widget.tab;
+    if (tab is! TextBookTab || ShortcutHelper.isEditingText) return false;
+    final notifier = switch (ShortcutValidator.readerShortcutFor(
+      event,
+      hasSelection: _savedSelectedText?.trim().isNotEmpty ?? false,
+    )) {
+      ShortcutValidator.nextSegmentReaderKey => tab.navNextSegmentNotifier,
+      ShortcutValidator.prevSegmentReaderKey => tab.navPreviousSegmentNotifier,
+      ShortcutValidator.nextTocReaderKey => tab.navNextTocNotifier,
+      ShortcutValidator.prevTocReaderKey => tab.navPreviousTocNotifier,
+      _ => null,
+    };
+    if (notifier == null) return false;
+    // החזקת המקש היא נקודת חזרה אחת, כמו בתצוגה המשולבת.
+    if (_navigationKeys.isRepeat(event)) {
+      tab.lines.withoutHistory(() => notifier.value++);
+    } else {
+      notifier.value++;
+    }
+    return true;
   }
 
   bool _handleNavigationLogicalKey(
@@ -2689,10 +2718,18 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
       isCommentatorsTabActive: widget.isCommentatorsTabActive,
     );
 
+    final bloc = context.read<TextBookBloc>();
+    final tab = widget.tab;
+    bool canApplySelection() =>
+        mounted && !bloc.isClosed && identical(widget.tab, tab);
+
     return buildCommentatorsContextMenuChildren(
       sortOrder: context.read<SettingsBloc>().state.bookSortOrder,
       selectOnlyLabel: context.settingsText('הצג רק מפרש אחד (נשמר לספר)'),
-      getActiveCommentators: () => state.activeCommentators,
+      getActiveCommentators: () => switch (bloc.state) {
+        TextBookLoaded(:final activeCommentators) => activeCommentators,
+        _ => const <String>[],
+      },
       availableCommentators: paragraphCommentators(
         availableCommentators: state.availableCommentators,
         content: widget.content,
@@ -2709,6 +2746,20 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
               ),
       ),
       commentatorGroups: state.commentatorGroups,
+      previewLinksByCommentator: isLoading
+          ? const {}
+          : paragraphCommentatorLinks(
+              linksByLine: state.linksByLine,
+              paragraphIndex: index,
+              endIndex: section?.end,
+              queriedLinks: _paragraphCommentatorsCache.commentaryLinks(
+                state.book,
+                index,
+                endIndex: section?.end,
+              ),
+            ),
+      displayProfile: state.commentaryDisplayProfile,
+      maxFontSize: widget.fontSize,
       linksLoading: state.linksLoading || isLoading,
       showAllLabel: section == null
           ? 'הצג את כל המפרשים על פסקה זו'
@@ -2726,13 +2777,18 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
             }
           : null,
       onCommentatorsChanged: (commentators, {required isAdding}) {
+        if (!canApplySelection()) return;
         _selectParagraphForContextMenu(index);
-        context.read<TextBookBloc>().add(UpdateCommentators(commentators));
+        bloc.add(UpdateCommentators(commentators));
         if (isAdding) widget.onOpenCommentatorsPane?.call();
       },
       onCommentatorPicked: widget.onCommentatorPicked == null
           ? null
-          : (title) => widget.onCommentatorPicked!(title, index),
+          : (title) {
+              if (canApplySelection()) {
+                widget.onCommentatorPicked?.call(title, index);
+              }
+            },
     );
   }
 
@@ -3936,19 +3992,21 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
   }
 
   /// כותרות נושא/פרשה שמוזרקות מעל השורה.
-  Widget _sectionHeadingsText(TextBookLoaded state, List<String> headings) =>
-      BlocBuilder<SettingsBloc, SettingsState>(
-        builder: (context, settingsState) => SmartTextWidget(
-          text: sectionHeadingsHtml(headings),
-          settings: RenderSettings.fromProfile(
-            _displayProfile(state),
-            fontSize: widget.fontSize,
-            fontFamily: widget.fontFamily ?? settingsState.fontFamily,
-            fontWeight: settingsState.fontBold ? FontWeight.bold : null,
-            lineHeight: settingsState.lineHeightForBook(state.lineHeight),
-          ),
-        ),
-      );
+  Widget _sectionHeadingsText(
+    TextBookLoaded state,
+    List<InlineSectionHeading> headings,
+  ) => BlocBuilder<SettingsBloc, SettingsState>(
+    builder: (context, settingsState) => SmartTextWidget(
+      text: sectionHeadingsHtml(headings),
+      settings: RenderSettings.fromProfile(
+        _displayProfile(state),
+        fontSize: widget.fontSize,
+        fontFamily: widget.fontFamily ?? settingsState.fontFamily,
+        fontWeight: settingsState.fontBold ? FontWeight.bold : null,
+        lineHeight: settingsState.lineHeightForBook(state.lineHeight),
+      ),
+    ),
+  );
 
   ReaderLineContext _readerLineContext(
     TextBookLoaded state,

@@ -1,6 +1,7 @@
 import 'package:otzaria/widgets/navigation/search_result_navigator.dart';
 import 'package:otzaria/core/windowing/app_window_keys.dart';
 import 'package:otzaria/data/book_identity.dart';
+import 'package:otzaria/text_book/view/initial_links_cover.dart';
 import 'package:otzaria/text_book/models/book_notes.dart';
 import 'package:otzaria/text_book/utils/book_note_report.dart';
 import 'package:otzaria/text_book/view/widgets/selection_gutter_painter.dart';
@@ -866,7 +867,7 @@ class _CombinedViewState extends State<CombinedView> {
   Map<int, String> _sectionMarkersByLine = const {};
 
   /// כותרות נושא (מבנה `Topic`) לפי lineIndex, שאינן כתובות בגוף הספר.
-  Map<int, List<String>> _sectionHeadingsByLine = const {};
+  Map<int, List<InlineSectionHeading>> _sectionHeadingsByLine = const {};
 
   // מנהל בחירת טקסט משופר
   late final TextSelectionManager _selectionManager;
@@ -1611,6 +1612,7 @@ class _CombinedViewState extends State<CombinedView> {
       isCommentatorsTabActive: isCommentatorsTabActive,
     );
 
+    final bloc = _textBookBloc;
     List<AppContextMenuEntry> buildCommentatorChildren() {
       final isLoading = _paragraphCommentatorsCache.isLoading(
         state.book,
@@ -1620,7 +1622,10 @@ class _CombinedViewState extends State<CombinedView> {
       return buildCommentatorsContextMenuChildren(
         sortOrder: context.read<SettingsBloc>().state.bookSortOrder,
         selectOnlyLabel: context.settingsText('הצג רק מפרש אחד (נשמר לספר)'),
-        getActiveCommentators: () => state.activeCommentators,
+        getActiveCommentators: () => switch (bloc.state) {
+          TextBookLoaded(:final activeCommentators) => activeCommentators,
+          _ => const <String>[],
+        },
         availableCommentators: paragraphCommentators(
           availableCommentators: state.availableCommentators,
           content: state.content,
@@ -1637,6 +1642,20 @@ class _CombinedViewState extends State<CombinedView> {
                 ),
         ),
         commentatorGroups: state.commentatorGroups,
+        previewLinksByCommentator: isLoading
+            ? const {}
+            : paragraphCommentatorLinks(
+                linksByLine: state.linksByLine,
+                paragraphIndex: paragraphIndex,
+                endIndex: section?.end,
+                queriedLinks: _paragraphCommentatorsCache.commentaryLinks(
+                  state.book,
+                  paragraphIndex,
+                  endIndex: section?.end,
+                ),
+              ),
+        displayProfile: state.commentaryDisplayProfile,
+        maxFontSize: widget.textSize,
         linksLoading: state.linksLoading || isLoading,
         showAllLabel: section == null
             ? 'הצג את כל המפרשים על פסקה זו'
@@ -1654,12 +1673,14 @@ class _CombinedViewState extends State<CombinedView> {
               }
             : null,
         onCommentatorsChanged: (commentators, {required isAdding}) {
+          if (!mounted || bloc.isClosed) return;
           _cancelCommentaryReveal();
           _selectParagraphForContextMenu(paragraphIndex);
-          context.read<TextBookBloc>().add(UpdateCommentators(commentators));
+          bloc.add(UpdateCommentators(commentators));
           _openCommentatorsPane(isAdding: isAdding);
         },
         onCommentatorPicked: (title) {
+          if (!mounted || bloc.isClosed) return;
           if (widget.showCommentaryAsExpansionTiles) {
             final sourceLine = section == null
                 ? paragraphIndex
@@ -3754,7 +3775,10 @@ class _CombinedViewState extends State<CombinedView> {
   );
 
   /// כותרות נושא/פרשה שמוזרקות מעל השורה, ברוחב עמודת הטקסט.
-  Widget _buildSectionHeadings(TextBookLoaded state, List<String> headings) {
+  Widget _buildSectionHeadings(
+    TextBookLoaded state,
+    List<InlineSectionHeading> headings,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) =>
           BlocBuilder<SettingsBloc, SettingsState>(
@@ -3782,7 +3806,7 @@ class _CombinedViewState extends State<CombinedView> {
   Widget _sectionHeadingsText(
     TextBookLoaded state,
     SettingsState settingsState,
-    List<String> headings,
+    List<InlineSectionHeading> headings,
   ) => SmartTextWidget(
     text: sectionHeadingsHtml(headings),
     settings: RenderSettings.fromProfile(
@@ -4002,9 +4026,18 @@ class _CombinedViewState extends State<CombinedView> {
     _readerItems.clear();
     // קישורים פנימיים מנווטים דרך ה-scope — גם בתצוגה המקדימה, שאינה בתוך הקורא.
     final bloc = context.select<TextBookBloc, TextBookBloc>((bloc) => bloc);
-    return LineScrollScope(
-      controller: widget.tab.lines,
-      child: buildKeyboardListener(bloc),
+    final awaitingInitialLinks = context.select<TextBookBloc, bool>(
+      (bloc) => switch (bloc.state) {
+        TextBookLoaded(:final awaitingInitialLinks) => awaitingInitialLinks,
+        _ => false,
+      },
+    );
+    return InitialLinksCover(
+      awaiting: awaitingInitialLinks,
+      child: LineScrollScope(
+        controller: widget.tab.lines,
+        child: buildKeyboardListener(bloc),
+      ),
     );
   }
 
