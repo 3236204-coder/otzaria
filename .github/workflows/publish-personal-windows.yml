@@ -1,9 +1,10 @@
 name: Publish latest Windows installer
 on:
-  workflow_run:
-    workflows: ["בניית מתקין אוצריא ל-Windows"]
-    branches: [dev]
-    types: [completed]
+  workflow_call:
+    inputs:
+      build_run_id:
+        required: true
+        type: string
   push:
     branches: [dev]
     paths: [.github/workflows/publish-personal-windows.yml]
@@ -19,19 +20,25 @@ concurrency:
 
 jobs:
   publish:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       TAG: personal-windows-latest
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
     steps:
       - name: Publish the most recent successful build
         shell: bash
         run: |
           set -euo pipefail
-          run=$(gh api "repos/$REPO/actions/workflows/build-windows-personal.yml/runs?branch=dev&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-          test -n "$run"
+          latest=$(gh api "repos/$REPO/actions/workflows/build-windows-personal.yml/runs?branch=dev&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          run=${BUILD_RUN_ID:-$latest}
+          [[ "$run" =~ ^[0-9]+$ ]]
+          if [[ -n "$latest" ]] && (( latest > run )); then
+            echo "A newer successful build exists; publishing run $latest." >> "$GITHUB_STEP_SUMMARY"
+            run=$latest
+          fi
           artifact=$(gh api "repos/$REPO/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "otzaria-windows-x64" and (.expired | not)) | .id')
           test -n "$artifact"
           gh api "repos/$REPO/actions/artifacts/$artifact/zip" > otzaria-windows-x64.zip
