@@ -1,6 +1,9 @@
 name: בניית מתקין אוצריא ל-Windows
 run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
 on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/personal-build-date.txt]
   workflow_dispatch:
     inputs:
       version:
@@ -251,7 +254,39 @@ jobs:
         if ($LASTEXITCODE -ne 0) { throw "updater helper build failed" }
     - name: Download bundled plugins for installers
       shell: pwsh
-      run: .\installer\download_bundled_plugins.ps1 -Platform windows
+      id: plugins
+      run: |
+        try {
+          & .\installer\download_bundled_plugins.ps1 -Platform windows
+        } catch {
+          $closure = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue
+          if ($closure.error -ne 'shabbat') { throw }
+          Write-Host "::notice::Plugin store is closed. Restoring the last matching validated bundle."
+          Remove-Item installer/bundled_plugins -Recurse -Force -ErrorAction SilentlyContinue
+          "closed=true" >> $env:GITHUB_OUTPUT
+        }
+    - name: Restore bundled plugins while the store is closed
+      if: steps.plugins.outputs.closed == 'true'
+      id: restore_plugins
+      uses: actions/cache/restore@v4
+      with:
+        path: installer/bundled_plugins
+        key: win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-
+    - name: Verify that a cached bundle was available
+      if: steps.plugins.outputs.closed == 'true'
+      shell: pwsh
+      run: |
+        if (!(Test-Path installer/bundled_plugins/*.otzplugin)) {
+          throw 'Plugin store is closed and no matching plugin bundle is cached.'
+        }
+    - name: Cache the validated plugin downloads
+      if: steps.plugins.outputs.closed != 'true' && hashFiles('installer/bundled_plugins/*.otzplugin') != ''
+      uses: actions/cache/save@v4
+      with:
+        path: installer/bundled_plugins
+        key: win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
     - name: Prepare installer artwork
       run: pwsh -NoProfile -File ./tool/release/fetch_assistant_art.ps1
     - name: Compile regular installer
@@ -270,3 +305,11 @@ jobs:
         name: otzaria-windows-x64
         path: dist/otzaria-${{ env.VERSION }}-windows.exe
         if-no-files-found: error
+  publish:
+    needs: windows
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/publish-personal-windows.yml
+    with:
+      build_run_id: ${{ format('{0}', github.run_id) }}
