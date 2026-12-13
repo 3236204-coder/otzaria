@@ -1,0 +1,12 @@
+name: Windows build clock
+on:
+  workflow_dispatch:
+  # cron.surf: 22 20 13 12 *
+
+permissions:
+  actions: write
+
+jobs:
+  daily:
+    if: github.repository == '3236204-coder/otzaria' && github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/personal-windows-schedule-backup.yml

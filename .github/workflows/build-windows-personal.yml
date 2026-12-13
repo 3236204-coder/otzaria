@@ -3,7 +3,9 @@ run-name: Otzaria ${{ inputs.version || '0.9.99' }} · Windows x64
 on:
   push:
     branches: [dev]
-    paths: [.github/workflows/personal-build-date.txt]
+    paths:
+      - .github/workflows/personal-build-date.txt
+      - .github/workflows/build-windows-personal.yml
   workflow_dispatch:
     inputs:
       version:
@@ -11,7 +13,6 @@ on:
         required: true
         type: string
         default: 0.9.99
-  # cron.surf: 0 4 * * * Asia/Jerusalem
 permissions:
   contents: read
 jobs:
@@ -256,7 +257,14 @@ jobs:
       shell: pwsh
       id: plugins
       run: |
+        # The upstream store client reads the package version from the working copy.
+        $spec = (Resolve-Path pubspec.yaml).Path
+        $original = [IO.File]::ReadAllBytes($spec)
+        $yaml = [IO.File]::ReadAllText($spec)
+        $versionLine = [regex]'(?m)^version:[^\r\n]*'
+        if ($versionLine.Matches($yaml).Count -ne 1) { throw 'Expected one package version' }
         try {
+          [IO.File]::WriteAllText($spec, $versionLine.Replace($yaml, "version: $env:VERSION+$env:BUILD_NUMBER"))
           & .\installer\download_bundled_plugins.ps1 -Platform windows
         } catch {
           $closure = $_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue
@@ -264,6 +272,8 @@ jobs:
           Write-Host "::notice::Plugin store is closed. Restoring the last matching validated bundle."
           Remove-Item installer/bundled_plugins -Recurse -Force -ErrorAction SilentlyContinue
           "closed=true" >> $env:GITHUB_OUTPUT
+        } finally {
+          [IO.File]::WriteAllBytes($spec, $original)
         }
     - name: Restore bundled plugins while the store is closed
       if: steps.plugins.outputs.closed == 'true'
@@ -271,9 +281,9 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: installer/bundled_plugins
-        key: win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-
+          win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-
     - name: Verify that a cached bundle was available
       if: steps.plugins.outputs.closed == 'true'
       shell: pwsh
@@ -286,7 +296,7 @@ jobs:
       uses: actions/cache/save@v4
       with:
         path: installer/bundled_plugins
-        key: win-plugins-v1-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
     - name: Prepare installer artwork
       run: pwsh -NoProfile -File ./tool/release/fetch_assistant_art.ps1
     - name: Compile regular installer
