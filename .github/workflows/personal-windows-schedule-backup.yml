@@ -1,7 +1,6 @@
 name: Daily Windows build fallback
 on:
   schedule:
-    - cron: '22 20 13 12 *'
     - cron: '0 4 * * *'
       timezone: 'Asia/Jerusalem'
     - cron: '17,47 4,5 * * *'
@@ -33,6 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
+          DAILY_VERSION: '0.9.99'
           TZ: Asia/Jerusalem
         run: |
           set -euo pipefail
@@ -47,19 +47,21 @@ jobs:
           list_runs() {
             gh api --method GET "$endpoint/runs" -f branch=dev -f "created=>=$since" -F per_page=100
           }
+          title="Otzaria $DAILY_VERSION · Windows x64"
           runs=$(list_runs)
-          existing=$(jq -r '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")][0].html_url // empty' <<< "$runs")
+          existing=$(jq -r --arg title "$title" '[.workflow_runs[] | select(.display_title == $title) | select(.status != "completed" or .conclusion == "success")][0].html_url // empty' <<< "$runs")
           if [[ -n "$existing" ]]; then
             echo "Windows build already started: $existing" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$EVENT" == push ]]; then
             echo "Configuration check passed. No build started by this push." >> "$GITHUB_STEP_SUMMARY"
           else
             previous=$(jq '[.workflow_runs[].id] | max // 0' <<< "$runs")
-            gh api --method POST "$endpoint/dispatches" -f ref=dev
+            jq -n --arg version "$DAILY_VERSION" '{ref:"dev", inputs:{version:$version}}' |
+              gh api --method POST "$endpoint/dispatches" --input -
             # Hold the shared lock until another check can see the new run.
             for attempt in {1..12}; do
               runs=$(list_runs)
-              new=$(jq -r --argjson prev "$previous" '[.workflow_runs[] | select(.id > $prev and .event == "workflow_dispatch")][0].html_url // empty' <<< "$runs")
+              new=$(jq -r --argjson prev "$previous" --arg title "$title" '[.workflow_runs[] | select(.display_title == $title and .id > $prev and .event == "workflow_dispatch")][0].html_url // empty' <<< "$runs")
               if [[ -n "$new" ]]; then
                 echo "Requested Windows build: $new" >> "$GITHUB_STEP_SUMMARY"
                 exit 0
