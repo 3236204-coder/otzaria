@@ -24,6 +24,9 @@ class DafCoveredSource {
   );
   final int bookId, firstLine, lastLine;
   final String title, contentSha256;
+
+  bool get _isValid =>
+      bookId > 0 && title.isNotEmpty && firstLine >= 0 && lastLine >= firstLine;
 }
 
 class DafCoveredRun {
@@ -41,16 +44,28 @@ class DafCoveredRun {
 }
 
 /// המפתח הוא JSON של [tract,page]; כל ריצה שאינה ריקה חייבת רשומה.
+/// [anchored]: עמודים שריצותיהם מעוגנות בעמוד עצמו, עם טווחי המקורות של כל עמוד.
 class DafSourceCoverage {
-  const DafSourceCoverage(this.pages);
+  const DafSourceCoverage(this.pages, {this.anchored = const {}});
   final Map<String, List<DafCoveredRun>> pages;
+  final Map<String, List<DafCoveredSource>> anchored;
   static String pageKey(String tract, String page) => jsonEncode([tract, page]);
   static String textHash(String text) =>
       sha256.convert(utf8.encode(text)).toString();
 
+  /// המקורות של עמוד [key] בלי לטעון אותו; אינם מאומתים עד [verify].
+  Iterable<DafCoveredSource> sourcesOf(String key) =>
+      anchored[key] ??
+      [for (final run in pages[key] ?? const <DafCoveredRun>[]) ?run.source];
+
   List<DafCoveredRun> verify(DafPage page) {
-    final records = pages[pageKey(page.tract, page.page)];
-    if (records == null) throw StateError('Missing reviewed page coverage');
+    final key = pageKey(page.tract, page.page);
+    final records = pages[key];
+    if (records == null) {
+      final sources = anchored[key];
+      if (sources == null) throw StateError('Missing reviewed page coverage');
+      return _anchoredRuns(page, sources);
+    }
     final expected = <(int, int), DafCoveredRun>{};
     for (final entry in records) {
       if (expected.containsKey((entry.element, entry.run)) ||
@@ -58,11 +73,7 @@ class DafSourceCoverage {
         throw StateError('Ambiguous reviewed run coverage');
       }
       final source = entry.source;
-      if (source != null &&
-          (source.bookId <= 0 ||
-              source.title.isEmpty ||
-              source.firstLine < 0 ||
-              source.lastLine < source.firstLine)) {
+      if (source != null && !source._isValid) {
         throw StateError('Invalid covered source');
       }
       expected[(entry.element, entry.run)] = entry;
@@ -79,6 +90,99 @@ class DafSourceCoverage {
     }
     if (expected.isNotEmpty) throw StateError('Extraneous reviewed coverage');
     return records;
+  }
+
+  // חתימת העמוד כוללת את הטקסט ואת העוגנים; חתימות הריצות נגזרות מהטקסט המאומת.
+  static List<DafCoveredRun> _anchoredRuns(
+    DafPage page,
+    List<DafCoveredSource> sources,
+  ) {
+    final books = <String, int>{};
+    for (final (i, source) in sources.indexed) {
+      if (!source._isValid) throw StateError('Invalid covered source');
+      if (books.putIfAbsent(source.title, () => source.bookId) !=
+              source.bookId ||
+          sources
+              .take(i)
+              .any(
+                (other) =>
+                    other.bookId == source.bookId &&
+                    other.firstLine <= source.lastLine &&
+                    source.firstLine <= other.lastLine,
+              )) {
+        throw StateError('Ambiguous covered sources');
+      }
+    }
+    final used = <int>{};
+    final records = <DafCoveredRun>[];
+    for (final (e, element) in page.elements.indexed) {
+      for (final (r, run) in element.runs.indexed) {
+        if (run.text.isEmpty) continue;
+        DafCoveredSource? covered;
+        if (run.source case final anchor?) {
+          final address =
+              anchor.sourceIndex >= 0 &&
+                  anchor.sourceIndex < page.sourceDetails.length
+              ? page.sourceDetails[anchor.sourceIndex]
+              : null;
+          final line = address?.lineIndex;
+          final match = sources.indexWhere(
+            (source) =>
+                line != null &&
+                source.title == address!.title &&
+                source.firstLine <= line &&
+                line <= source.lastLine,
+          );
+          if (match < 0) throw StateError('Anchored run outside coverage');
+          used.add(match);
+          covered = sources[match];
+        }
+        records.add(
+          DafCoveredRun(
+            e,
+            r,
+            textHash(run.text),
+            source: covered,
+            reviewedUnrestricted: covered == null,
+          ),
+        );
+      }
+    }
+    if (used.length != sources.length) {
+      throw StateError('Extraneous reviewed coverage');
+    }
+    return records;
+  }
+
+  /// עמוד מעוגן במסד: ריצה עם טקסט נושאת `[srcIndex, firstWord, nWords]` או null מפורש,
+  /// וריצה ריקה או של U+0020 בלבד — בלי סיווג. [DafPage.fromJson] מאבד את שני אלה.
+  static void requireAnchoredRuns(Map<String, dynamic> json) {
+    final srcs = json['srcs'];
+    for (final element in json['els'] as List) {
+      for (final run in (element as Map)['runs'] as List) {
+        final text = (run as List).first as String;
+        final blank = text.codeUnits.every((unit) => unit == 0x20);
+        final valid = switch (run) {
+          [_, _] => blank,
+          [_, _, null] => !blank,
+          [_, _, [final int index, final int first, final int words]] =>
+            !blank &&
+                first >= 0 &&
+                words > 0 &&
+                words == wordRanges(text).length &&
+                index >= 0 &&
+                srcs is List &&
+                index < srcs.length &&
+                switch (srcs[index]) {
+                  {'title': final String title, 'lineIndex': final int line} =>
+                    title.isNotEmpty && line >= 0,
+                  _ => false,
+                },
+          _ => false,
+        };
+        if (!valid) throw StateError('Invalid anchored run');
+      }
+    }
   }
 }
 
@@ -327,21 +431,32 @@ class DafOutputPolicy {
     return policy;
   }
 
+  /// שורות [bookId] שנכללו, למגבלות ספר הבסיס.
+  int linesOf(int bookId) => _lines[bookId]?.length ?? 0;
+
+  Set<int> _exclusiveLinesOf(int? bookId) => _lines.length == 1
+      ? Set.unmodifiable(_lines[bookId] ?? const <int>{})
+      : const {};
+
   // A conservative combined-book bound: distinct source lines plus synthetic elements.
   int get baseCopySegments =>
       _lines.values.fold(0, (n, lines) => n + lines.length) +
       _decorations.length;
 
-  void requireCopy({BookProtection baseProtection = BookProtection.none}) {
+  /// [selectedBookSegments]: שורות ספר הבסיס כשהוא ידוע; אחרת כל השורות.
+  void requireCopy({
+    int? selectedBookSegments,
+    BookProtection baseProtection = BookProtection.none,
+  }) {
     assertCurrentLibrary();
-    if (!baseProtection
-        .strictest(selectedProtection)
-        .allowsCopyOf(baseCopySegments)) {
-      throw StateError('Copy exceeds base book limit');
+    final base = baseProtection.strictest(selectedProtection);
+    if (!base.allowsCopyOf(selectedBookSegments ?? baseCopySegments)) {
+      throw DafCopyLimitError(base.maxCopySegments!);
     }
     for (final entry in _lines.entries) {
-      if (!_policies[entry.key]!.allowsCopyOf(entry.value.length)) {
-        throw StateError('Copy exceeds source book limit');
+      final policy = _policies[entry.key]!;
+      if (!policy.allowsCopyOf(entry.value.length)) {
+        throw DafCopyLimitError(policy.maxCopySegments!);
       }
     }
   }
@@ -357,30 +472,70 @@ class DafOutputPolicy {
     if (selectedLimit != null &&
         (selectedBookSegments == null ||
             selectedBookSegments > selectedLimit)) {
-      throw StateError('Print exceeds selected book limit');
+      throw DafPrintLimitError(
+        selectedBookSegments == null ? null : selectedLimit,
+      );
     }
     for (final entry in _lines.entries) {
       final limit = _policies[entry.key]!.maxPrintSegments;
       if (limit != null && entry.value.length > limit) {
-        throw StateError('Print exceeds source book limit');
+        throw DafPrintLimitError(limit);
       }
     }
   }
 }
 
+/// העתקה שחורגת ממגבלת המו"ל; [maxLines] הוא מספר השורות המותר.
+class DafCopyLimitError extends StateError {
+  DafCopyLimitError(this.maxLines) : super('Copy exceeds publisher limit');
+  final int maxLines;
+}
+
+/// הדפסה שחורגת ממגבלת המו"ל. [maxLines] null כששורות הספר הנבחר אינן ידועות.
+class DafPrintLimitError extends StateError {
+  DafPrintLimitError(this.maxLines) : super('Print exceeds publisher limit');
+  final int? maxLines;
+}
+
+/// טקסט בחירה שעבר את מגבלות כל מקורותיו, וההגנה המשולבת שלהם ושל ספר הבסיס.
+typedef DafCoveredText = ({
+  String text,
+  BookProtection protection,
+  Set<int> exclusiveBookLines,
+});
+
+/// ההגנה של כל הספרים שעל [page], לכיתוב המקור של הקורא.
+Future<BookProtection> dafPageProtection(
+  DafPage page,
+  DafSourceCoverage coverage,
+) async {
+  final policy = DafOutputPolicy(coverage);
+  await policy.include(page);
+  return policy.protection;
+}
+
 /// מצלם את הבחירה לפני await, כדי לאשר ולהעתיק בדיוק אותו טקסט.
 /// [loader] טוען את העמוד השמור: הבחירה נעשתה על המוצג, והאישור נעשה על השמור.
-Future<String> coveredDafSelectionText(
+/// [forPrint] בודק את מגבלת ההדפסה; לספר הבסיס נספרות רק שורותיו שלו.
+Future<DafCoveredText> coveredDafSelection(
   DafSelectionController selection,
   Future<DafPage> Function(int) loader,
   DafSourceCoverage coverage, {
   DafSourceProtectionResolver? resolve,
   BookProtection baseProtection = BookProtection.none,
   TextBook? selectedBook,
+  bool forPrint = false,
 }) async {
   final ends = selection.ordered;
-  if (ends == null || !selection.hasSelection) return '';
+  if (ends == null || !selection.hasSelection) {
+    return (
+      text: '',
+      protection: baseProtection,
+      exclusiveBookLines: const <int>{},
+    );
+  }
   final (a, b) = ends;
+  final wholePage = selection.selectedPage;
   final policy = DafOutputPolicy(coverage, resolve: resolve);
   if (selectedBook != null) await policy.includeSelectedBook(selectedBook);
   final loaded = <int, DafPage>{}, shown = <int, DafPage>{};
@@ -397,8 +552,13 @@ Future<String> coveredDafSelectionText(
     // Endpoints first: ranges uses logical ranks, not physical element indices.
     snapshot.register(a.page, shown[a.page]!);
     if (b.page != a.page) snapshot.register(b.page, shown[b.page]!);
-    snapshot.begin(a.page, a.element, a.offset);
-    snapshot.extend(b.page, b.element, b.offset);
+    // בחירת עמוד שלם (Ctrl+A) כוללת את כל הזרמים; begin/extend נשארים בזרם אחד.
+    if (wholePage case final page?) {
+      snapshot.selectPage(page);
+    } else {
+      snapshot.begin(a.page, a.element, a.offset);
+      snapshot.extend(b.page, b.element, b.offset);
+    }
     for (var p = a.page; p <= b.page; p++) {
       final page = shown[p]!;
       snapshot.register(p, page);
@@ -407,10 +567,28 @@ Future<String> coveredDafSelectionText(
         ranges: _storedRanges(page, loaded[p]!, snapshot.ranges(p)),
       );
     }
-    policy.requireCopy(baseProtection: baseProtection);
+    final baseId = selectedBook?.id;
+    final baseLines = baseId == null
+        ? policy.baseCopySegments
+        : policy.linesOf(baseId);
+    if (forPrint) {
+      policy.requirePrint(
+        baseProtection: baseProtection,
+        selectedBookSegments: baseLines,
+      );
+    } else {
+      policy.requireCopy(
+        baseProtection: baseProtection,
+        selectedBookSegments: baseLines,
+      );
+    }
     final text = await snapshot.selectedText();
     policy.assertCurrentLibrary();
-    return text;
+    return (
+      text: text,
+      protection: combineDafOutputProtection(baseProtection, policy.protection),
+      exclusiveBookLines: policy._exclusiveLinesOf(baseId),
+    );
   } finally {
     snapshot.dispose();
   }
