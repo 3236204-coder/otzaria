@@ -60,6 +60,15 @@ export interface OtzariaResponse<T = unknown> {
   error: ApiError | null;
 }
 
+export interface ResolveIconsResult {
+  /** Transparent PNG data URLs keyed by the requested names, or null for a missing icon. */
+  icons: Record<string, string | null>;
+  /** Tools panel primary color when the request was handled, as #RRGGBB. */
+  color: string;
+  /** Width and height of each image in pixels. */
+  size: number;
+}
+
 export interface ColorScheme {
   // ── שדות יסוד (SDK 1.0.0) — תמיד מוחזרים ──────────────────────────────
   primary: string;
@@ -1158,7 +1167,7 @@ export interface FixedPageEntry {
 export interface FixedPageEdition {
   /** מזהה המהדורה במסד; null במסד עמודים עצמאי. */
   id: string | null;
-  /** שם המהדורה; null במסד עמודים עצמאי. */
+  /** שם המהדורה, או שם הקבוצה שהיא מוצגת בה; null במסד עמודים עצמאי. */
   name: string | null;
   volume: string;
   /** גרסת מנוע התצוגה של צורת הדף באוצריא. */
@@ -1211,7 +1220,10 @@ export interface FixedPageRunSource {
   title: string | null;
   /** שורה בספר המקור, מבוססת-0. */
   lineIndex: number | null;
-  /** מילים [wordStart, wordEnd) בשורה השמורה; חסרים כשבעמוד יש ריצה מוגנת מאותו מקור. */
+  /**
+   * מילים [wordStart, wordEnd) בשורה השמורה; חסרים כשבעמוד יש ריצה מוגנת מאותו מקור.
+   * כשהדפוס שונה מהמקור מספרן שונה ממספר המילים המודפסות, וטווח ריק הוא תוספת.
+   */
   wordStart?: number;
   wordEnd?: number;
   /** הספר הרשמי שהמיפוי המאושר מצביע עליו. */
@@ -1261,6 +1273,8 @@ export type FixedPageRun = FixedPageTextRun | FixedPageWithheldRun;
 
 export interface FixedPageElement {
   element: number;
+  /** מספר השורה בכותרת שנשברת לכמה שורות (רשומה לכל שורה, אותו `element`); אחרת 0. */
+  row: number;
   /** `g`, `r`, `t`, `mg` או null. */
   kind: string | null;
   /** הזרם הלוגי של הטקסט (למשל `g`, או `mg:<kind>`). */
@@ -1287,6 +1301,8 @@ export interface FixedPageLayout {
   frames: Array<{ element: number; rect: FixedPageRect }>;
   /** טקסט התרשים לפי פרופיל התצוגה של הקורא. */
   diagrams: Array<{ element: number; rect: FixedPageRect; altText: string | null; textWithheld: boolean }>;
+  /** קווים מפרידים. */
+  rules: Array<{ element: number; rect: FixedPageRect }>;
   text: { available: boolean; withheldReason: FixedPageWithheldReason | null; partial: boolean };
 }
 
@@ -2410,8 +2426,15 @@ export interface OtzariaEventMap {
   /**
    * The plugin page was opened via `plugin.openSelf`, or by another plugin via
    * `plugin.openOther` — in which case `openedBy` holds that plugin's id.
+   * On a "+" click, newTabCreated is true when the host already opened
+   * the tab directly. Do not open a second tab in response.
    */
-  'plugin.page_opened': { param: unknown; openedBy?: string };
+  'plugin.page_opened': {
+    param?: unknown;
+    openedBy?: string;
+    source?: 'newTabButton';
+    newTabCreated?: boolean;
+  };
   /**
    * A full-text search in an Otzaria search tab finished successfully (from
    * 0.9.99). Broadcast, read-only. Requires permission:
@@ -2763,6 +2786,27 @@ export type PickUserFileResult =
       access?: 'read' | 'readwrite';
     } & UserFileHandle);
 
+/** קריאה מדורגת של ספרי העץ, כולל ספרים אישיים (מ-0.9.99). */
+export interface LibraryBooksPageArgs {
+  /** כל המקורות כברירת מחדל. לספרים אישיים בלבד יש לבחור user. */
+  source?: NonNullable<BookMeta['source']>;
+  /** מספר שלם בין 1 ל-500. ברירת מחדל 200. */
+  limit?: number;
+  /** מהמנה הקודמת של אותו קטלוג ומקור. */
+  cursor?: string | null;
+}
+
+export interface LibraryBooksPage {
+  books: (Omit<BookMeta, 'topics'> & {
+    bookUid: string;
+    categoryPath: string;
+    author?: string;
+    topics?: string;
+  })[];
+  /** null מציין את סוף הרשימה גם אם המנה האחרונה מלאה. */
+  nextCursor: string | null;
+}
+
 /** ארגומנטים ל-`library.getTree`. */
 export interface LibraryTreeArgs {
   /** צמצום לתת-קטגוריה, למשל `'/תנך/ראשונים'`. ברירת מחדל: כל הספרייה. */
@@ -3112,6 +3156,7 @@ export type OtzariaMethod =
   | 'app.getConnectivity'
   | 'app.getDivineNamesDisplay'
   | 'app.openUrl'
+  | 'icons.resolve'
   | 'fonts.resolveFamilies'
   | 'fonts.listInstalled'
   | 'app.registerShortcut'
@@ -3124,6 +3169,7 @@ export type OtzariaMethod =
   | 'library.getBookProtections'
   | 'library.resolveBooks'
   | 'library.resolveCategoryPaths'
+  | 'library.getBooksPage'
   | 'library.getTree'
   | 'library.listRecentBooks'
   | 'library.listAttachedDatabases'
@@ -3313,6 +3359,12 @@ export type OtzariaMethod =
 // ---------------------------------------------------------------------------
 
 export interface OtzariaGlobal {
+  /** Resolve up to 64 icon names to local PNG images (from 0.9.99). */
+  call(
+    method: 'icons.resolve',
+    payload: { names: string | readonly string[] }
+  ): Promise<OtzariaResponse<ResolveIconsResult>>;
+
   /** חיפוש מלא שמזרים chunks ככל שהם מתקבלים מהמנוע. */
   call(
     method: 'search.query',
@@ -3441,6 +3493,12 @@ export interface OtzariaGlobal {
     method: 'library.listAttachedDatabases'
   ): Promise<OtzariaResponse<AttachedDatabaseMetadata[]>>;
 
+  /** מנה של רשומות ספרים עם נתיבי הקטגוריות שלהן. */
+  call(
+    method: 'library.getBooksPage',
+    payload?: LibraryBooksPageArgs
+  ): Promise<OtzariaResponse<LibraryBooksPage>>;
+
   /** עץ הספרייה; עם `types` — תת-עץ גזום. `null` כש-`path` לא נמצא. */
   call(
     method: 'library.getTree',
@@ -3489,12 +3547,16 @@ export interface OtzariaGlobal {
 
   /**
    * Registers this plugin page as the target of the reader "+" button.
+   * Since 0.9.99, newTab saves whether "+" opens a new tab at the end
+   * (requires allowMultipleInstances). Omitting newTab keeps the saved choice.
+   * Only that tab receives page_opened
+   * with source: 'newTabButton' and newTabCreated: true.
    * Pass { enabled: false } to remove this plugin registration.
    * Requires navigation.write.
    */
   call(
     method: 'plugin.setNewTabPage',
-    payload?: { enabled?: boolean }
+    payload?: { enabled?: boolean; newTab?: boolean }
   ): Promise<OtzariaResponse<boolean>>;
 
   /** שומר מצב שחזור ב-`plugin.boot.restore`; מצב שאינו null מאפשר פינוי אוטומטי של הכרטיסייה. */

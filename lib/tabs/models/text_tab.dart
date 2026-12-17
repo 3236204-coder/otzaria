@@ -293,6 +293,7 @@ class TextBookTab extends OpenedTab {
     this.commentaryPaneOpen,
     bool openCommentaryPane = false,
     bool openLeftPane = false,
+    bool restoredLeftPane = false,
     bool? splitedView,
     bool? showPageShapeView,
     bool? showFixedPageView,
@@ -309,7 +310,16 @@ class TextBookTab extends OpenedTab {
        commentaryPaneRequest = ValueNotifier(openCommentaryPane),
        super('') {
     title = _tabTitle(this.book);
-    lines = LineScrollController(initialAnchor: initialReadingAnchor);
+    lines = LineScrollController(
+      initialAnchor: initialReadingAnchor,
+      historyEntryOf: (line) => switch (blocState) {
+        TextBookLoaded(:final tableOfContents) => headingEntryFromTocList(
+          line,
+          tableOfContents,
+        ),
+        _ => null,
+      },
+    );
     // קביעת ברירת המחדל של splitedView מההגדרות אם לא סופק
     final bool effectiveSplitedView =
         splitedView ?? (Settings.getValue<bool>('key-splited-view') ?? true);
@@ -357,6 +367,7 @@ class TextBookTab extends OpenedTab {
       showPageShapeView: effectiveShowPageShapeView,
       showFixedPageView: effectiveShowFixedPageView,
       resolveFixedPageDefault: resolveFixedPageDefault,
+      restoredLeftPane: restoredLeftPane,
       highlightText: highlightText,
       highlightRange: highlightRange,
       permanentHighlightLine: permanentHighlightLine,
@@ -519,6 +530,7 @@ class TextBookTab extends OpenedTab {
       showPageShapeView: json['showPageShapeView'] ?? false,
       showFixedPageView: json['showFixedPageView'] == true,
       openLeftPane: shouldOpenLeftPane,
+      restoredLeftPane: true,
       isPinned: json['isPinned'] ?? false,
       searchText: searchState.searchText,
       searchOrigin: searchState.searchOrigin,
@@ -723,6 +735,7 @@ class TextReadingSnapshot {
       commentators: _commentators == null ? null : List.of(_commentators!),
       commentaryPaneOpen: _commentaryPaneOpen,
       openLeftPane: _showLeftPane,
+      restoredLeftPane: true,
       openCommentaryPane: _openCommentaryPane,
       splitedView: _splitView,
       showPageShapeView: (_fixedPageView ?? _persistedFixedPageView)

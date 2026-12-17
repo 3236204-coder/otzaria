@@ -216,7 +216,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
     spreadRadius: 2,
     offset: Offset(2, 2),
   );
-  static const double _verticalScrollbarGutter = 16.0;
+  static const double _verticalScrollbarGutter = AppTokens.scrollbarGutter;
   static const double _horizontalScrollbarGutter = 10.0;
   static const double _scrollbarGutterGap = 4.0;
   static const int _kCommentaryTabIndex = 0;
@@ -1840,7 +1840,12 @@ class _PdfBookScreenState extends State<PdfBookScreen>
       },
       builder: (context, state) {
         if (!pdfViewerStaysMountedFor(state) || _resolvedPdfPath == null) {
-          return const SizedBox.shrink();
+          // גם בלי צפיין (למשל קובץ חסר) הצומת מחובר, כדי שמעבר לכרטיסייה
+          // ימקד אותה והקיצורים (Ctrl+W) לא יאבדו.
+          return Focus(
+            focusNode: _pdfViewFocusNode,
+            child: const SizedBox.shrink(),
+          );
         }
 
         final layoutMode = switch (state) {
@@ -5008,7 +5013,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
                       thumbMinSize: 50.0,
                       scrollBoundsBuilder: _currentVerticalScrollbarBounds,
                       freezeThumb: _pageTurnTransition != null,
-                      onNavigationStarted: _rememberPdfLocation,
+                      onNavigationStarted: _rememberPdfScrollbarLocation,
                       outline: outline,
                       bookTitle: widget.tab.book.title,
                     ),
@@ -5022,7 +5027,7 @@ class _PdfBookScreenState extends State<PdfBookScreen>
                 child: RepaintBoundary(
                   child: PdfHorizontalScrollbar(
                     controller: widget.tab.pdfViewerController,
-                    onNavigationStarted: _rememberPdfLocation,
+                    onNavigationStarted: _rememberPdfScrollbarLocation,
                     trackThickness: _horizontalScrollbarGutter,
                   ),
                 ),
@@ -5263,10 +5268,17 @@ class _PdfBookScreenState extends State<PdfBookScreen>
         previousMatch: () => _navigateSearchMatch(forward: false),
       );
 
-  void _rememberPdfLocation() {
+  void _rememberPdfLocation({bool keepForward = false}) {
     final location = PdfReadingLocation.capture(widget.tab.pdfViewerController);
-    if (location != null) _bloc.add(pdf_events.RememberPdfLocation(location));
+    if (location == null) return;
+    _bloc.add(
+      pdf_events.RememberPdfLocation(location, keepForward: keepForward),
+    );
   }
+
+  /// פס הגלילה הוא גלילה ולא קפיצה: מסלול הקדימה נשמר (issue #7279).
+  void _rememberPdfScrollbarLocation() =>
+      _rememberPdfLocation(keepForward: true);
 
   void _preparePdfJump(int pageNumber) {
     _rememberPdfLocation();

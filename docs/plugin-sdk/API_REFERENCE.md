@@ -14,6 +14,15 @@
 `enabled: false` משחרר את הרישום ומאפשר בקשה חדשה, אך אינו מבטל חסימה שהמשתמש בחר. שלילת הרשאת
 הכפתור או `navigation.write`, השבתה והסרה משחררות את הבעלות הפעילה.
 
+מ־0.9.99 תוסף שמצהיר על `contributes.toolTab.allowMultipleInstances: true`
+יכול לרשום `plugin.setNewTabPage({enabled: true, newTab: true})`. כל לחיצה
+פותחת כרטיסייה אחת בסוף השורה (משמאל בממשק העברי) בחלון שבו נלחץ הפלוס.
+רק הכרטיסייה החדשה מקבלת `plugin.page_opened` עם
+`{source: 'newTabButton', newTabCreated: true}`. אין לבקש עבורה שוב `plugin.openSelf`.
+בתקרת המופעים לא עוברים לכרטיסייה קיימת. `newTab: false` מחזיר לפתיחה או למיקוד
+של הכרטיסייה הראשית. השמטת `newTab` משאירה את הבחירה השמורה לתוסף. אם טרם
+נשמרה בחירה, או אם התוסף אינו תומך בריבוי מופעים, הפלוס פותח או ממקד את הכרטיסייה הראשית.
+
 ## זהות ספר אחידה
 
 ב־APIs ובאירועים המפורטים להלן, אוצריא מחזירה שדות זהות נוספים לספר:
@@ -48,6 +57,7 @@
 | `library.getBookDetails` | ✓ | ✓ | ✓ | ✓ |
 | `library.listRecentBooks` | ✓ | ✓ | ✓ | ✓ |
 | `library.getTree` | ✓ | ✓ | ✓ | ✓ |
+| `library.getBooksPage` | ✓ | ✓ | ✓ | ✓ |
 | `library.openBookFile` | קלט | קלט | קלט | קלט |
 | `reader.openBook` | קלט | קלט | קלט | קלט |
 | `reader.openBookAtRef` | קלט | קלט | קלט | קלט |
@@ -275,6 +285,7 @@ if (response.success) {
 | `app.updateShortcut` | 0.9.97 |
 | `fonts.resolveFamilies` | 0.9.97 |
 | `fonts.listInstalled` | 0.9.97 |
+| `icons.resolve` | 0.9.99 |
 | `library.findBooks` | 0.9.89 |
 | `library.resolveRef` | 0.9.97 |
 | `library.getBookMetadata` | 0.9.89 |
@@ -289,6 +300,7 @@ if (response.success) {
 | `library.listBookAltStructures` | 0.9.96 |
 | `library.getBookAltToc` | 0.9.96 |
 | `library.getTree` | 0.9.93 |
+| `library.getBooksPage` | 0.9.99 |
 | `library.openBookFile` | 0.9.98 |
 | `library.getCommentators` | 0.9.97 |
 | `library.getLinks` | 0.9.97 |
@@ -775,6 +787,40 @@ await Otzaria.call('app.unregisterShortcut', { id: 'toggle-night-mode' });
 
 ---
 
+## icons.* - סמלים של אוצריא ושל Fluent
+
+### `icons.resolve`
+
+מ־0.9.99, הרשאה: `app.info.read`. הפעולה מקומית, ללא רשת או גישה לקובצי גופנים.
+מעבירים ב־`names` שם יחיד או מערך של עד 64 שמות (1–128 תווים לשם).
+אפשר להעביר ישירות את `toolTabIconName` שמחזירה `plugin.listInstalled`.
+כמו בחלונית כלים, אוצריא קודמת ל־Fluent, לרבות כינויי תאימות.
+התחיליות `otzaria:` ו־`fluent:` מגבילות את החיפוש לספרייה אחת.
+
+```javascript
+const { data } = await Otzaria.call('icons.resolve', {
+  names: ['book_24_regular', 'fluent:book_24_regular']
+});
+const url = data?.icons.book_24_regular;
+if (url) {
+  // הצגה בצבע המקורי
+  document.querySelector('#book').src = url;
+  // לחלופין, צביעה עצמאית על אלמנט בעל רוחב וגובה
+  const badge = document.querySelector('#badge');
+  badge.style.mask = 'url("' + url + '") center / contain no-repeat';
+  badge.style.backgroundColor = '#966600';
+}
+```
+
+- `data.icons` — מפה לפי השם המדויק שנשלח, גם בבקשת שם יחיד. כל ערך הוא כתובת
+  `data:image/png;base64,...` עם רקע שקוף, או `null` אם הסמל לא נמצא או לא צויר.
+  כפילויות מאוחדות. מערך ריק מחזיר מפה ריקה. מבנה קלט שגוי מחזיר `error.invalid_params`.
+- `data.color` — צבע הסמלים בחלונית כלים בעת הבקשה (`colorScheme.primary`, בפורמט
+  `#RRGGBB`). הצבע כבר כלול בתמונות. בעת `theme.changed` אפשר להשתמש ב־PNG שכבר
+  התקבל כמסכת CSS, ולעדכן את צבע המסכה באמצעות `colorScheme.primary` מהאירוע.
+  קריאה בזמן המעבר בין ערכות עשויה להחזיר את הצבע הקודם או צבע ביניים.
+- `data.size` — אורך צלע התמונה בפיקסלים (96). אפשר להציג ב־CSS בגודל 24–48 פיקסלים.
+
 ## fonts.* - גופנים למסמכים
 
 ### `fonts.resolveFamilies`
@@ -1072,6 +1118,40 @@ const { data } = await Otzaria.call('library.listAttachedDatabases');
 
 הערכים הם מהבדיקה האחרונה. כשאין מצב עדכון שמור התואם למסד ולגרסה הרשומים, מוחזר `null` (המצב אינו ידוע).
 כל קריאה מקבלת צילום חדש של המצב באותו רגע; אין כאן פעולה לצירוף, עדכון או הסרת מסד.
+
+### `library.getBooksPage`
+**הרשאה:** `library.books.read` · **מגרסה:** 0.9.99
+
+קריאת ספרי העץ במנות, גם כשאלפי ספרים מאותו סוג נמצאים באותה תיקייה.
+כל רשומה מכילה את שדות הספר של `library.getTree` ואת `categoryPath`,
+נתיב הקטגוריה בעץ. הסינון לפי `source` מתייחס למקור של הספר עצמו,
+כך שגם ספרים אישיים שמשולבים במדפים רשמיים נכללים בתוצאה.
+
+```javascript
+let cursor = null;
+do {
+  const args = { source: 'user', limit: 200, cursor };
+  let result = await Otzaria.call('library.getBooksPage', args);
+  for (let i = 0; i < 3 && result.error?.code === 'error.rate_limited'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 50 * (i + 1)));
+    result = await Otzaria.call('library.getBooksPage', args);
+  }
+  const { success, data, error } = result;
+  if (!success) throw new Error(error.message);
+  for (const book of data.books) console.log(book.title, book.categoryPath);
+  cursor = data.nextCursor;
+} while (cursor !== null);
+```
+
+- השמטת `source` מחזירה את כל מקורות העץ. אפשר לבחור `user` (אישי),
+  `library` (רשמי), `attached` (מסד מצורף) או `external` (חיצוני).
+- `limit` הוא מספר שלם בין 1 ל־500. ברירת המחדל היא 200. מגבלת הגודל
+  של 256 KiB לתשובת JSON עשויה לקצר מנה. רק `nextCursor: null` מציין סיום.
+  רשומה בודדת שחורגת מהתקציב מחזירה `error.payload_too_large`.
+- שולחים את הסמן כפי שהתקבל, עם אותו `source`. סמן שגוי, שינוי מקור או
+  החלפת הספרייה מחזירים `error.invalid_params`. אם הספרייה התחלפה, מתחילים
+  מחדש ומשליכים את המנות החלקיות. תוסף ששומר מטמון יחליף אותו רק בסיום.
+- גרסאות קודמות מחזירות `error.unknown_method`. אין שינוי ב־`library.getTree`.
 
 ### `library.getTree`
 **הרשאה:** `library.books.read`
@@ -3085,7 +3165,8 @@ const { data } = await Otzaria.call('reader.getFixedPageInfo');
 
 אינו נכשל כשאין צורת דף: `available` אומר שיש לספר צורת דף, `active` שהיא
 מוצגת, ו-`ready` שהכרך נפתח ושאר המתודות זמינות. `edition.id` ו-`edition.name` הם
-`null` במסד עמודים עצמאי.
+`null` במסד עמודים עצמאי. כשכמה מהדורות מוצגות כאחת, `name` הוא שם הקבוצה ו-`id`
+נשאר מזהה המהדורה שנפתחה.
 
 ### `reader.getFixedPagePages`
 **הרשאה:** `reader.fixed_page` · **מגרסה:** 0.9.99
@@ -3145,16 +3226,22 @@ const { data } = await Otzaria.call('reader.getFixedPageLayout', {
 | `page`, `edition` | העמוד והמהדורה, כמו ב-`getFixedPageInfo` |
 | `size` | `{ width, height }` של העמוד |
 | `sources` | מקורות העמוד: `{ index, ref, title, lineIndex }` |
-| `elements[]` | שורה, כותרת או כותרת עליונה שצוירה: `element` (מיקום בעמוד), `kind` (`g`/`r`/`t`/`mg`), `stream` (הזרם הלוגי, שלפיו הטקסט נמשך משורה לשורה), `streamOrder`, `commentaryKind`, `header`, `classes`, `bounds`, `baseline`, `scaleX`, `runs` |
+| `elements[]` | שורה, כותרת או כותרת עליונה שצוירה: `element` (מיקום בעמוד), `row` (מספר השורה בכותרת שנשברת לכמה שורות, אחרת 0), `kind` (`g`/`r`/`t`/`mg`), `stream` (הזרם הלוגי, שלפיו הטקסט נמשך משורה לשורה), `streamOrder`, `commentaryKind`, `header`, `classes`, `bounds`, `baseline`, `scaleX`, `runs` |
 | `runs[]` | `run`, `rect` (המלבן של הריצה בשורה), `start`/`end` (טווח UTF-16 בטקסט האלמנט), `text`, `textWithheld`, `withheldReason`, `font` (`role`, `family`, `size`, `bold`), `isMark` (סימן הפניה מוגבה), `baseline`, `rise`, `source`, `words` ו-`clusters` |
 | `frames[]`, `diagrams[]` | מסגרות פתיחת המסכת ותרשימים: `{ element, rect }`; לתרשים גם `altText` ו-`textWithheld` |
+| `rules[]` | קווים מפרידים: `{ element, rect }` |
 | `text` | `{ available, withheldReason, partial }` לעמוד כולו |
+
+כותרת בכמה שורות נמסרת כרשומה לכל שורה, עם אותו `element`. ריצה שנמשכת לשורה
+הבאה מופיעה בשתיהן, בכל אחת עם חלקה: `text`, `start`/`end`, התיבות והעוגן.
 
 **עוגן מקור** (`run.source`): `{ sourceIndex, ref, title, lineIndex, wordStart, wordEnd, bookId, bookTitle }`.
 `lineIndex` מבוסס-0 בספר המקור, והמילים `[wordStart, wordEnd)` נספרות לפי חוזה
 הספירה של DAF-FORMAT (כפי ש-`wordRanges` של החבילה סופר): השורה
 השמורה בלי תגיות (תגית בלוק נחשבת רווח), אחרי פענוח ישויות HTML, וכל רצף בלי
-רווח (`\s` של RegExp) הוא מילה. `bookId`
+רווח (`\s` של RegExp) הוא מילה. כשהדפוס שונה מהמקור הטווח הוא כל מילות המקור
+שהריצה מחליפה, ומספרן אינו בהכרח מספר המילים המודפסות; `wordStart` השווה
+ל-`wordEnd` הוא תוספת של הדפוס לפני המילה הזאת. `bookId`
 ו-`bookTitle` הם הספר הרשמי שהמיפוי המאושר של העמוד מצביע עליו. סימני הפניה
 (`isMark`) אין להם עוגן.
 

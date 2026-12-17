@@ -791,6 +791,7 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
       activeIndex: lineIndex == _activeAnchorLine ? _activeAnchorIndex : null,
       notes: state.bookNotes.notesAt(lineIndex),
       note: note,
+      baseTitle: state.book.title,
     );
   }
 
@@ -946,6 +947,7 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
           target: () => reportTarget,
           fontSize: reportFontSize,
         ),
+        contentScrolls: true,
         contentBuilder: (_) => InlineBookNotePreviewContent(
           content: note,
           removeNikud: state.removeNikud,
@@ -967,6 +969,7 @@ class _SimpleTextViewerState extends State<SimpleTextViewer> {
         context,
         globalPosition: globalPosition,
         hoverMode: hoverMode,
+        contentScrolls: true,
         contentBuilder: (_) => PersonalNotesListView(
           notes: notes,
           maxHeight: 220,

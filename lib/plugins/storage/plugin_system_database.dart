@@ -7,6 +7,8 @@ import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 import 'package:otzaria/data/sqlite/sqlite3_api.dart';
 import 'package:otzaria/core/app_paths.dart';
+import 'package:otzaria/core/error_log_file.dart';
+import 'package:path/path.dart' as p;
 import 'package:otzaria/core/portable_path_rewrite.dart';
 import 'package:otzaria/plugins/models/installed_plugin.dart';
 import 'package:otzaria/plugins/models/plugin_group.dart';
@@ -65,6 +67,7 @@ class PluginSystemDatabase {
   Completer<void>? _storageMoveWritesReleased;
 
   String? _dbPath;
+  String? _reopenPath;
   List<(String, List<Object?>)>? _openWriteBatch;
   Future<void>? _writeTail;
   final Set<Future<void>> _pendingReads = {};
@@ -108,24 +111,39 @@ class PluginSystemDatabase {
   Database? get openDatabase => _database;
 
   Future<Database> _initDatabase() async {
-    final dbPath = _dbPath = await AppPaths.resolvePluginsDbPath();
-    return _openInBackground(dbPath);
+    final reopenPath = _reopenPath;
+    final dbPath = _dbPath =
+        reopenPath ?? await AppPaths.resolvePluginsDbPath();
+    return _openInBackground(dbPath, reopening: reopenPath != null);
   }
 
   // הפתיחה הראשונה יוצרת את קובץ ה-shm תחת נעילה גלובלית של SQLite, ובמחשב
   // עמוס זה נמשך שניות (#5763). סטטית כדי לא ללכוד את this.
-  static Future<Database> _openInBackground(String dbPath) =>
-      openSqliteInBackground(() {
-        final db = openWritableDatabase(dbPath, 'PluginSystemDatabase');
-        try {
-          _createSchema(db);
-          ensureSchemaUpgrades(db);
-          return db;
-        } catch (_) {
-          db.close();
-          rethrow;
-        }
-      });
+  static Future<Database> _openInBackground(
+    String dbPath, {
+    required bool reopening,
+  }) => openSqliteInBackground(() {
+    const label = 'PluginSystemDatabase';
+    final db = reopening
+        ? openSecondaryWritableConnection(
+            dbPath,
+            label,
+            mode: OpenMode.readWrite,
+          )
+        : openWritableDatabase(dbPath, label);
+    try {
+      if (reopening) {
+        // SQLite פותח גם קובץ באורך אפס. אמת שהמסד קיים לפני יצירת סכמה.
+        db.select('SELECT 1 FROM plugin_installation LIMIT 0');
+      }
+      _createSchema(db);
+      ensureSchemaUpgrades(db);
+      return db;
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  });
 
   /// מופעל במיגרציית השורש לפני טעינת רשימת התוספים. רק נתיבי ההתקנה
   /// והפיתוח משוכתבים; הרשאות, נתוני משתמש ושאר מטא־הנתונים נשמרים.
@@ -787,7 +805,55 @@ class PluginSystemDatabase {
   (Database, int, int, List<_InstalledPluginSnapshot>)? _installedPlugins;
 
   Future<List<InstalledPlugin>> getAllInstalledPlugins() async {
-    final db = await database;
+    Database? db;
+    try {
+      db = await database;
+      return _selectInstalledPlugins(db);
+    } on SqliteException catch (error) {
+      _readFailed(error, db);
+      rethrow;
+    }
+  }
+
+  final Set<int> _loggedReadFailures = {};
+
+  void _readFailed(SqliteException error, Database? db) {
+    // הכונן עלול עדיין להיות מנותק. נסה את אותו מסד לפני בחירת נתיב מחדש.
+    _reopenPath = _dbPath;
+    if (db != null && identical(_database, db)) {
+      _database = null;
+      _installedPlugins = null;
+      final closing = _closingInBackground = db.closeInIsolate().catchError(
+        (Object error, StackTrace stack) => debugPrint(
+          'Plugin database close after read failure: $error\n$stack',
+        ),
+      );
+      unawaited(
+        closing.whenComplete(() {
+          if (identical(_closingInBackground, closing)) {
+            _closingInBackground = null;
+          }
+        }),
+      );
+    }
+    if (!_loggedReadFailures.add(error.resultCode)) return;
+    final root = AppPaths.cachedDataRootPath;
+    final path = _dbPath;
+    try {
+      ErrorLogFile.appendInBackground(
+        title: 'Plugin database read failed',
+        error: error,
+        details: {
+          'Code': '${error.extendedResultCode}',
+          'Database': path == null || root == null
+              ? path
+              : p.relative(path, from: root),
+        },
+      );
+    } catch (_) {}
+  }
+
+  List<InstalledPlugin> _selectInstalledPlugins(Database db) {
     // total_changes כולל גם כתיבות שבסוף בוטלו.
     final version = db.autocommit
         ? db
@@ -1204,6 +1270,7 @@ class PluginSystemDatabase {
     required bool allowPreviouslyDenied,
     required String? expectedOwner,
     required void Function() onGranted,
+    bool? newTab,
   }) async {
     final db = await database;
     final granted = applyNewTabPageGrant(
@@ -1211,6 +1278,7 @@ class PluginSystemDatabase {
       pluginId,
       allowPreviouslyDenied: allowPreviouslyDenied,
       expectedOwner: expectedOwner,
+      newTab: newTab,
     );
     // אין await בין החלטת ההרשאה לבעלות הפעילה: שלילה מקבילה תנקה את שתיהן.
     if (granted) onGranted();
@@ -1223,6 +1291,7 @@ class PluginSystemDatabase {
     String pluginId, {
     bool allowPreviouslyDenied = true,
     String? expectedOwner,
+    bool? newTab,
   }) {
     return _inSavepoint(db, 'sp_plugin_new_tab', () {
       final eligible = db.select(
@@ -1251,15 +1320,21 @@ class PluginSystemDatabase {
         'UPDATE plugin_permission_grant SET granted = 0 WHERE permission = ?',
         [pluginNewTabPagePermission],
       );
+      final updatedAt = DateTime.now().toIso8601String();
       db.execute(
         'INSERT OR REPLACE INTO plugin_permission_grant '
         '(plugin_id, permission, granted, granted_at) VALUES (?, ?, 1, ?)',
-        [
+        [pluginId, pluginNewTabPagePermission, updatedAt],
+      );
+      if (newTab != null) {
+        db.execute(_setPluginKVSql, [
           pluginId,
           pluginNewTabPagePermission,
-          DateTime.now().toIso8601String(),
-        ],
-      );
+          pluginNewTabPagePreferenceKey,
+          newTab.toString(),
+          updatedAt,
+        ]);
+      }
       return true;
     });
   }
@@ -1295,6 +1370,9 @@ class PluginSystemDatabase {
 
   // --- CRUD for KV Store ---
 
+  static const _setPluginKVSql =
+      'INSERT OR REPLACE INTO plugin_kv_store (plugin_id, namespace, key, value_json, updated_at) VALUES (?, ?, ?, ?, ?)';
+
   Future<void> setPluginKV(
     String pluginId,
     String namespace,
@@ -1302,7 +1380,7 @@ class PluginSystemDatabase {
     String valueJson,
   ) async {
     return _enqueueWrite(
-      'INSERT OR REPLACE INTO plugin_kv_store (plugin_id, namespace, key, value_json, updated_at) VALUES (?, ?, ?, ?, ?)',
+      _setPluginKVSql,
       [pluginId, namespace, key, valueJson, DateTime.now().toIso8601String()],
     );
   }
@@ -1811,7 +1889,10 @@ class PluginSystemDatabase {
 
   /// סוגר ומאפס את חיבור ה-DB כדי לאפשר החלפת תיקיית נתונים בזמן ריצה.
   Future<void> close() async {
-    if (_closingInBackground case final closing?) return closing;
+    if (_closingInBackground case final closing?) {
+      _reopenPath = null;
+      return closing;
+    }
     // נעילת החיבור מוקמת רק אחרי שהכתיבות שקדמו לבקשת ההעברה נוקזו.
     while (_storageMoveReleased == null) {
       await _drainWrites();
@@ -1838,6 +1919,7 @@ class PluginSystemDatabase {
     final db = _database;
     _database = null;
     _installedPlugins = null;
+    _reopenPath = null;
     if (db == null) {
       // קריאה שנייה מחכה לסגירה שכבר רצה, כדי שהקובץ ישוחרר כשהיא חוזרת.
       if (_closingInBackground case final closing?) await closing;
@@ -1886,6 +1968,8 @@ class PluginSystemDatabase {
     _database?.close();
     _database = null;
     _installedPlugins = null;
+    _reopenPath = null;
+    _loggedReadFailures.clear();
     _opening = null;
     _closingInBackground = null;
     _storageMoveRequestId = null;
