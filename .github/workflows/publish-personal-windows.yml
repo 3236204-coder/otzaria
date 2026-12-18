@@ -49,14 +49,44 @@ jobs:
           [[ "$installer" != *$'\n'* ]]
           unzip -p otzaria-windows-x64.zip "$installer" > otzaria-windows-x64.exe
           test -s otzaria-windows-x64.exe
-          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" otzaria-windows-x64.zip otzaria-windows-x64.exe --repo "$REPO" --clobber
-          else
-            gh release create "$TAG" otzaria-windows-x64.zip otzaria-windows-x64.exe --repo "$REPO" --target dev --prerelease --latest=false --title "אוצריא ל-Windows — הבנייה האחרונה" --notes "המתקין מתעדכן אחרי בנייה ידנית או יומית מוצלחת."
-          fi
+          # "Additional software" compares release tags and strips +build metadata.
+          # Use the selected build's number, even when publication runs separately.
+          build=$(gh api "repos/$REPO/actions/runs/$run" --jq 'if .run_attempt > 1 then "\(.run_number).\(.run_attempt)" else .run_number end')
+          [[ "$build" =~ ^[0-9]+(\.[0-9]+)?$ ]]
+          version=${installer#otzaria-}
+          version=${version%-windows.exe}
+          build_tag="v$version-win.$build"
           expected="sha256:$(sha256sum otzaria-windows-x64.exe | cut -d' ' -f1)"
-          published=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "otzaria-windows-x64.exe") | .digest')
-          [[ "$published" == "$expected" ]]
-          published_zip=$(gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "otzaria-windows-x64.zip") | .digest')
-          [[ "$published_zip" == "$artifact_digest" ]]
-          echo "Verified $installer from run $run ($expected)" >> "$GITHUB_STEP_SUMMARY"
+          files=(otzaria-windows-x64.zip otzaria-windows-x64.exe)
+
+          matches_build() {
+            jq -e --arg exe "$expected" --arg zip "$artifact_digest" '
+              .draft == false and
+              any(.assets[]; .name == "otzaria-windows-x64.exe" and .digest == $exe) and
+              any(.assets[]; .name == "otzaria-windows-x64.zip" and .digest == $zip)
+            ' >/dev/null
+          }
+
+          for tag in "$TAG" "$build_tag"; do
+            if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+              current=$(gh api "repos/$REPO/releases/tags/$tag")
+              if matches_build <<<"$current"; then
+                echo "Already verified $tag for run $run" >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+              # Only the permanent download may be replaced.
+              [[ "$tag" == "$TAG" ]] || { echo "::error::$tag exists with different files"; exit 1; }
+              gh release upload "$tag" "${files[@]}" --repo "$REPO" --clobber
+            else
+              title="אוצריא $version ל-Windows — בנייה $build"
+              notes="בנייה אישית של אוצריא ל-Windows. [פרטי הבנייה](https://github.com/$REPO/actions/runs/$run)"
+              if [[ "$tag" == "$TAG" ]]; then
+                title="אוצריא ל-Windows — הבנייה האחרונה"
+                notes="המתקין מתעדכן אחרי בנייה ידנית או יומית מוצלחת."
+              fi
+              gh release create "$tag" "${files[@]}" --repo "$REPO" --target dev \
+                --prerelease --latest=false --title "$title" --notes "$notes"
+            fi
+            gh api "repos/$REPO/releases/tags/$tag" | matches_build
+            echo "Verified $tag from run $run ($expected)" >> "$GITHUB_STEP_SUMMARY"
+          done
