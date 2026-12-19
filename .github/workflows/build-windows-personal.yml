@@ -256,7 +256,17 @@ jobs:
     - name: Download bundled plugins for installers
       shell: pwsh
       id: plugins
+      env:
+        PLUGIN_INPUTS: ${{ hashFiles('lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}
       run: |
+        # pubspec dependencies change daily. Only the requested app version,
+        # Windows allowlist and store client determine bundle compatibility.
+        if (!$env:PLUGIN_INPUTS) { throw 'Missing bundled plugin inputs' }
+        "cache_prefix=win-plugins-v3-$env:VERSION-$env:PLUGIN_INPUTS-" >> $env:GITHUB_OUTPUT
+        # Migrate the verified v2 bundle from build 20 only for identical inputs.
+        if ($env:VERSION -eq '0.9.99' -and $env:PLUGIN_INPUTS -eq '3950def17599ea4cf41fdb61f3aa02f61d01a7f5aa7ebab1dae2d48c06d75628') {
+          "legacy=win-plugins-v2-0.9.99-2730e4734dca42dc3e1fe1c4805855e0f8c2ecd38851ddb89c0f4863bd4cc04a-50255646843-1" >> $env:GITHUB_OUTPUT
+        }
         # The upstream store client reads the package version from the working copy.
         $spec = (Resolve-Path pubspec.yaml).Path
         $original = [IO.File]::ReadAllBytes($spec)
@@ -281,22 +291,38 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: installer/bundled_plugins
-        key: win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.plugins.outputs.cache_prefix }}${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-
-    - name: Verify that a cached bundle was available
+          ${{ steps.plugins.outputs.cache_prefix }}
+          ${{ steps.plugins.outputs.legacy }}
+    - name: Verify cached Windows plugin archives
       if: steps.plugins.outputs.closed == 'true'
-      shell: pwsh
+      shell: python
       run: |
-        if (!(Test-Path installer/bundled_plugins/*.otzplugin)) {
-          throw 'Plugin store is closed and no matching plugin bundle is cached.'
-        }
+        import json, pathlib, re, zipfile
+        rules = pathlib.Path('lib/plugins/services/bundled_plugin_ids.dart').read_text(encoding='utf-8')
+        allowed = set()
+        for value in re.findall(r"^\s*'[^']+':\s*'([^']+)',?\s*$", rules, re.M):
+            plugin, _, platforms = value.partition('@')
+            if not platforms or 'windows' in platforms.split(','):
+                allowed.add(plugin)
+        root = pathlib.Path('installer/bundled_plugins')
+        files = list(root.iterdir()) if root.is_dir() else []
+        if not files:
+            raise SystemExit('Plugin store closed and no compatible validated bundle found')
+        for file in files:
+            if not file.is_file() or file.suffix != '.otzplugin' or file.stem not in allowed:
+                raise SystemExit(f'Unexpected cached entry: {file}')
+            with zipfile.ZipFile(file) as archive:
+                if archive.testzip() is not None or json.loads(archive.read('manifest.json'))['id'] != file.stem:
+                    raise SystemExit(f'Invalid cached plugin: {file}')
+            print(f'Validated {file.name}')
     - name: Cache the validated plugin downloads
-      if: steps.plugins.outputs.closed != 'true' && hashFiles('installer/bundled_plugins/*.otzplugin') != ''
+      if: (steps.plugins.outputs.closed != 'true' || startsWith(steps.restore_plugins.outputs.cache-matched-key, 'win-plugins-v2-')) && hashFiles('installer/bundled_plugins/*.otzplugin') != ''
       uses: actions/cache/save@v4
       with:
         path: installer/bundled_plugins
-        key: win-plugins-v2-${{ env.VERSION }}-${{ hashFiles('pubspec.yaml', 'lib/plugins/services/bundled_plugin_ids.dart', 'installer/download_bundled_plugins.ps1') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.plugins.outputs.cache_prefix }}${{ github.run_id }}-${{ github.run_attempt }}
     - name: Prepare installer artwork
       run: pwsh -NoProfile -File ./tool/release/fetch_assistant_art.ps1
     - name: Compile regular installer
