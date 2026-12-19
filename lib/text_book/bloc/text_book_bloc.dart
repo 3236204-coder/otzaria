@@ -4,7 +4,7 @@ import 'package:otzaria/text_book/view/page_shape/utils/page_shape_default_comme
 import 'package:otzaria/library/hidden/hidden_library_store.dart';
 import 'package:otzaria/library/hidden/hidden_titles.dart';
 
-import 'package:otzaria/tzurat_hadaf/repository/fixed_page_preferences.dart';
+import 'package:otzaria/text_book/utils/view_mode_preferences.dart';
 import 'package:otzaria/tzurat_hadaf/repository/talmud_daf_availability.dart';
 
 import 'dart:async';
@@ -204,6 +204,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
   bool _isWarmingContentCache = false;
   String? _cachedPageShapeTargetBookTitlesKey;
   List<String>? _cachedPageShapeTargetBookTitles;
+  ({TextBook book, List<String> titles})? _pageShapeTargets;
   bool _isLoadingLinks = false;
   String? _linksWorkspaceId;
   ({bool force, Iterable<String>? targetBookTitlesOverride})?
@@ -834,6 +835,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
   }
 
   void _setAwaitingInitialPageShapeVisibleSync(bool value) {
+    _pageShapeTargets = null;
     _awaitingInitialPageShapeVisibleSync = value;
   }
 
@@ -880,6 +882,8 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     bool initialShowPageShapeView = false;
     bool initialShowFixedPageView = false;
     bool resolveFixedPageDefault = false;
+    bool resolveReaderViewKind = false;
+    bool resolveCommentaryPosition = false;
     int? pinpointHighlightIndex;
     String? pinpointHighlightText;
 
@@ -951,6 +955,8 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       initialShowPageShapeView = initial.showPageShapeView;
       initialShowFixedPageView = initial.showFixedPageView;
       resolveFixedPageDefault = initial.resolveFixedPageDefault;
+      resolveReaderViewKind = initial.resolveReaderViewKind;
+      resolveCommentaryPosition = initial.resolveCommentaryPosition;
       pinpointHighlightIndex = initial.pinpointHighlightIndex;
       pinpointHighlightText = initial.pinpointHighlightText;
 
@@ -1132,6 +1138,20 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       final perBookSettings = perBookSettingsEnabled
           ? await TextBookPerBookSettings.load(book)
           : null;
+      if (resolveReaderViewKind || resolveCommentaryPosition) {
+        final groupsLoad = TalmudDafAvailability.loadGroupsForReader(book);
+        if (groupsLoad != null) await groupsLoad;
+      }
+      if (resolveReaderViewKind) {
+        final fixed = ViewModePreferences.fixedPageOf(book);
+        final columns = ViewModePreferences.columnsOf(book);
+        initialShowFixedPageView = fixed == true;
+        initialShowPageShapeView = columns == true;
+        resolveFixedPageDefault =
+            fixed == null &&
+            columns == null &&
+            TalmudDafAvailability.isCandidate(book);
+      }
       final bookDisplayLayer =
           perBookSettings?.effectiveDisplayLayer ?? TextDisplayLayer.empty;
       if (initialShowFixedPageView || resolveFixedPageDefault) {
@@ -1145,6 +1165,11 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
           book,
           tableOfContents,
         );
+        if (!initialShowFixedPageView) {
+          initialShowPageShapeView =
+              initialShowPageShapeView ||
+              ViewModePreferences.fallbackColumnsOf(book) == true;
+        }
       }
       final initialLinksWait = Stopwatch();
       final initialAnchorLinesFuture =
@@ -1266,6 +1291,17 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       existingCommentatorGroups = _withoutHiddenGroups(
         existingCommentatorGroups,
       );
+      final savedPosition = resolveCommentaryPosition
+          ? ViewModePreferences.positionOf(book)
+          : null;
+      final legacyBelow = perBookSettings?.commentatorsBelow;
+      final initialSplitView =
+          savedPosition ??
+          (!event.preserveState &&
+                  legacyBelow != null &&
+                  ViewModePreferences.positionOf(book) == null
+              ? !legacyBelow
+              : event.showSplitView);
       TextBookLoaded loadedState = TextBookLoaded(
         book: book,
         protection: protection,
@@ -1287,7 +1323,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
             : perBookSettings?.commentatorsFontSize,
         lineHeight: perBookSettings?.lineHeight,
         showLeftPane: initialShowLeftPane,
-        showSplitView: event.showSplitView,
+        showSplitView: initialSplitView,
         showPageShapeView:
             initialShowPageShapeView && !initialShowFixedPageView,
         showFixedPageView: initialShowFixedPageView,
@@ -1514,7 +1550,13 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
   ) {
     if (state is TextBookLoaded) {
       final currentState = state as TextBookLoaded;
-      Settings.setValue<bool>('key-splited-view', event.show);
+      if (event.remember) {
+        ViewModePreferences.rememberPosition(
+          currentState.book,
+          beside: event.show,
+        );
+      }
+      if (event.show == currentState.showSplitView) return;
       final updatedState = currentState.copyWith(
         showSplitView: event.show,
         selectedIndex: currentState.selectedIndex,
@@ -1535,13 +1577,11 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     if (state is TextBookLoaded) {
       final currentState = state as TextBookLoaded;
 
-      PageShapeSettingsManager.saveViewModePreference(
-        currentState.book.title,
-        event.show,
-      );
-
-      if (event.show) {
-        unawaited(FixedPagePreferences.save(currentState.book, false));
+      if (event.remember) {
+        ViewModePreferences.rememberKind(
+          currentState.book,
+          event.show ? ReaderViewKind.columns : ReaderViewKind.text,
+        );
       }
       _setAwaitingInitialPageShapeVisibleSync(event.show);
       final updatedState = currentState.copyWith(
@@ -1573,11 +1613,12 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
           event.navigationEpoch != readingNavigationEpoch?.value) {
         return;
       }
-      legacyColumns = PageShapeSettingsManager.getViewModePreference(
-        current.book.title,
+      legacyColumns = ViewModePreferences.fallbackColumnsOf(current.book);
+    } else if (event.remember) {
+      ViewModePreferences.rememberKind(
+        current.book,
+        event.show ? ReaderViewKind.fixedPage : ReaderViewKind.text,
       );
-    } else {
-      unawaited(FixedPagePreferences.save(current.book, event.show));
     }
     _setAwaitingInitialPageShapeVisibleSync(
       event.show || legacyColumns == true,
@@ -1976,6 +2017,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
   void _resetLoadedLinksWindow(TextBook book) {
     _linksLoadGeneration++;
     _linksWorkspaceId = null;
+    _pageShapeTargets = null;
     _loadedLinksBookTitle = book.title;
     _loadedLinksStart = null;
     _loadedLinksEnd = null;
@@ -2073,6 +2115,9 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     TextBookLoaded state,
     String? workspaceId,
   ) async {
+    final shown = _pageShapeTargets;
+    if (shown != null && identical(shown.book, state.book)) return shown.titles;
+
     final candidateCommentators = {
       ...state.availableCommentators,
       ...state.activeCommentators,
@@ -3927,6 +3972,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     }
 
     _linksWorkspaceId = event.workspaceId;
+    _pageShapeTargets = event.pageShapeTargets;
     final currentState = state as TextBookLoaded;
     _loadLinksInBackground(
       currentState.book,

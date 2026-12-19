@@ -154,28 +154,37 @@ class ToggleLeftPane extends TextBookEvent {
 class ToggleSplitView extends TextBookEvent {
   final bool show;
 
-  const ToggleSplitView(this.show);
+  /// false: שינוי שאינו בחירת תצוגה (הגדרת הספר, פתיחת הערות) ואינו נשמר.
+  final bool remember;
+
+  const ToggleSplitView(this.show, {this.remember = true});
 
   @override
-  List<Object?> get props => [show];
+  List<Object?> get props => [show, remember];
 }
 
 class TogglePageShapeView extends TextBookEvent {
   final bool show;
 
-  const TogglePageShapeView(this.show);
+  /// false: מעבר שאינו בחירת המשתמש (למשל מתוסף) ואינו נשמר.
+  final bool remember;
+
+  const TogglePageShapeView(this.show, {this.remember = true});
 
   @override
-  List<Object?> get props => [show];
+  List<Object?> get props => [show, remember];
 }
 
 class ToggleFixedPageView extends TextBookEvent {
   final bool show;
 
-  const ToggleFixedPageView(this.show);
+  /// false: מעבר בלי לשמור העדפה, למשל כשנתוני צורת הדף חסרים זמנית.
+  final bool remember;
+
+  const ToggleFixedPageView(this.show, {this.remember = true});
 
   @override
-  List<Object?> get props => [show];
+  List<Object?> get props => [show, remember];
 }
 
 /// חזרה זמנית לקורא הטקסט בעקבות כשל אימות של צורת הדף.
@@ -567,13 +576,17 @@ class RefreshLinksForCurrentWindow extends TextBookEvent {
   final String reason;
   final String? workspaceId;
 
+  /// מפרשי הטורים בפועל, כאשר המסך מציג חלופות לבחירה השמורה.
+  final ({TextBook book, List<String> titles})? pageShapeTargets;
+
   const RefreshLinksForCurrentWindow({
     this.reason = 'manual',
     this.workspaceId,
+    this.pageShapeTargets,
   });
 
   @override
-  List<Object?> get props => [reason, workspaceId];
+  List<Object?> get props => [reason, workspaceId, pageShapeTargets];
 }
 
 /// טוען את כל הקישורים (ללא סינון מפרשים) עבור טווח שורות נתון.
