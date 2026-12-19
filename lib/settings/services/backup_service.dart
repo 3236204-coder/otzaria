@@ -387,6 +387,7 @@ class BackupService {
     SettingsRepository.keyOfficialAdoptionAttempts,
     SettingsRepository.keyRejectedOfficialPackages,
     // חותמות זמן ומזהים תפעוליים: שחזור ערך ישן מבלבל את התזמון.
+    SettingsRepository.keyCalendarGoogleOutbox,
     'key-last-auto-backup',
     _kLastPartialAutoBackupKey,
     SettingsRepository.keyCalendarEventNotificationIds,
@@ -1063,6 +1064,7 @@ class BackupService {
       // בייבוא ממזג ההגדרות אינן נכנסות כלל: נתיב הספרייה, נתיב מסד הנתונים
       // והתיקיות המותאמות מתארים את המכשיר שממנו הגיע הקובץ, לא את זה.
       if (!isMerge) {
+        settings.remove(SettingsRepository.keyCalendarGoogleOutbox);
         await _restoreSettings(settings);
         if (settings.containsKey(HiddenLibraryStore.bookKeysSetting) ||
             settings.containsKey(HiddenLibraryStore.categoryPathsSetting)) {
