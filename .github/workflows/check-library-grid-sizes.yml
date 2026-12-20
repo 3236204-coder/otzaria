@@ -1,0 +1,82 @@
+name: Check library grid sizes
+on:
+  push:
+    branches: [media/library-grid-sizes]
+    paths: [.github/workflows/check-library-grid-sizes.yml]
+permissions:
+  contents: read
+jobs:
+  check_merges:
+    if: github.repository == '3236204-coder/otzaria' && github.ref == 'refs/heads/media/library-grid-sizes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        ref: fbd45bbc2456015d63331957c6567523baa4dba6
+        fetch-depth: 1
+    - name: Check for conflicts with open pull requests
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "fbd45bbc2456015d63331957c6567523baa4dba6"
+        git config user.name "Merge check"
+        git config user.email "check@example.invalid"
+        prs=(7843 7792 7074 7020 6570 6385 6319 6316 6283 6220 6207 3036)
+        refs=()
+        for n in "${prs[@]}"; do
+          refs+=("+refs/pull/$n/head:refs/heads/pr-$n")
+        done
+        git fetch --no-tags --unshallow origin +refs/heads/pr/library-grid-sizes:refs/remotes/origin/checked
+        git remote add upstream https://github.com/Otzaria/otzaria.git
+        git fetch --no-tags upstream "${refs[@]}"
+        for n in "${prs[@]}"; do
+          echo "PR $n $(git rev-parse pr-$n)"
+          result=0
+          git merge-tree --write-tree "pr-$n" HEAD > /tmp/result || result=$?
+          cat /tmp/result
+          if [[ $result == 0 ]]; then
+            echo "::notice title=Clean::$n"
+          elif [[ $result == 1 ]]; then
+            echo "::warning title=Conflict::$n"
+          else
+            exit "$result"
+          fi
+        done
+  check_library:
+    if: github.repository == '3236204-coder/otzaria' && github.ref == 'refs/heads/media/library-grid-sizes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+        ref: fbd45bbc2456015d63331957c6567523baa4dba6
+        fetch-depth: 1
+    - uses: ./.github/actions/setup-flutter
+      with:
+        flutter-version: 3.50.1
+    - name: Prepare locked dependencies and verify the catalog
+      run: |
+        flutter pub get --enforce-lockfile
+        dart run tool/generate_search_index.dart
+        dart run tool/generate_settings_l10n.dart
+        git diff --exit-code -- pubspec.lock lib/settings/l10n/settings_catalogs.g.dart
+    - name: Analyze Flutter sources
+      run: flutter analyze --no-pub
+    - name: Check UI design rules
+      run: dart tool/ui_lint_cli.dart
+    - name: Test grid sizes, settings, navigation and search
+      run: |
+        bash tool/flutter_test_in_ram.sh --no-pub -j 3 --reporter expanded \
+          test/library/view/library_card_alignment_test.dart \
+          test/library/view/library_grid_keyboard_navigation_test.dart \
+          test/library/view/library_narrow_category_cards_test.dart \
+          test/library/view/library_search_results_grid_test.dart \
+          test/library/view/grid_items_test.dart \
+          test/settings/panels/library_settings_panel_test.dart \
+          test/settings/engine/settings_repository_all_keys_test.dart \
+          test/settings/l10n/settings_l10n_test.dart \
+          test/settings/library_settings_search_test.dart \
+          test/design_system/ui_lint_test.dart
