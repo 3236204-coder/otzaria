@@ -274,6 +274,7 @@ class _RecordingReaderCoordinator extends BookOpenCoordinator {
     bool inSidePane = false,
     bool navigate = true,
     bool captureHistory = true,
+    bool applyNewTabPreference = true,
     OpenedTab? targetPane,
   }) {
     opened = tab;
@@ -9595,9 +9596,6 @@ class _FakeBookProvider implements LibraryProvider {
 
   @override
   String get displayName => 'Fake';
-
-  @override
-  String get sourceIndicator => 'F';
 
   @override
   int get priority => 1;
