@@ -206,25 +206,12 @@ jobs:
           throw $msg
         }
         Write-Host "System32 msvcp140.dll ($actualMsvcpVersion) meets minimum $env:VC_REDIST_MIN_VERSION"
-        $destDir = "installer\vcredist\x64"
-        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-        $dlls = @(
-          'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
-          'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll',
-          'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll',
-          'concrt140.dll', 'vccorlib140.dll'
-        )
-        foreach ($d in $dlls) {
-          $src = Join-Path $env:SystemRoot "System32\$d"
-          if (Test-Path $src) {
-            Copy-Item -Path $src -Destination (Join-Path $destDir $d) -Force
-            $ver = (Get-Item $src).VersionInfo.FileVersion
-            Write-Host "  copied $d (v$ver)"
-          } else {
-            Write-Host "::warning::$d not found in System32 — skipping"
-          }
-        }
-        Write-Host "VC++ runtime DLLs staged in $destDir"
+        # Use the shared staging script: it includes VCOMP140.DLL (OpenMP),
+        # validates PE architecture, and fails if any required runtime is missing.
+        .\tool\windows\stage_vc_runtime.ps1 `
+          -Arch x64 `
+          -Destination "installer\vcredist\x64" `
+          -Evidence "$env:RUNNER_TEMP\vc-runtime-x64.json"
     - name: Build Flutter Windows app
       shell: pwsh
       env:
