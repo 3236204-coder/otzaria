@@ -3714,6 +3714,11 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
       );
     } catch (e, stackTrace) {
       if (loadGeneration != _linksLoadGeneration) return;
+      // אחרי כשל, חלון ישן לאותה בחירה לא צריך למנוע ניסיון נוסף.
+      if (force &&
+          _loadedLinksTargetBookTitlesSignature == targetBookTitlesSignature) {
+        _loadedLinksTargetBookTitlesSignature = null;
+      }
       if (!isClosed) {
         add(const SetLinksLoading(false));
       }
@@ -4030,7 +4035,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
     _loadLinksInBackground(
       currentState.book,
       currentState.visibleIndices,
-      force: true,
+      force: event.force,
     );
   }
 
@@ -4125,8 +4130,7 @@ class TextBookBloc extends Bloc<TextBookEvent, TextBookState> {
         );
       }
       // מפרש שהמשתמש הסתיר יורד מרשימות הבחירה ומהתצוגה (issue #1448).
-      // הסינון כאן ולא ב-repository: גשר התוספים קורא לאותה שאילתה, וההסתרה
-      // היא של הממשק בלבד.
+      // גשר התוספים קורא לאותה שאילתה ומסנן בעצמו.
       final hiddenTitles = await currentHiddenBookTitles();
       if (!groupsCurrent() && !openingCurrent()) return;
       if (groupsCurrent()) _hiddenCommentatorTitlesCache = hiddenTitles;
