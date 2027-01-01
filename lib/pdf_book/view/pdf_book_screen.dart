@@ -1,5 +1,6 @@
 import 'package:otzaria/core/external_link_launcher.dart';
 import 'package:otzaria/navigation/side_panels/content_covered.dart';
+import 'package:otzaria/widgets/navigation/book_layout_action.dart';
 import 'package:otzaria/widgets/navigation/book_view_fit_action.dart';
 import 'package:otzaria/utils/navigation/talmud_bavli_open_format.dart';
 import 'package:otzaria/pdf_book/view/book_view_turn_button.dart';
@@ -770,11 +771,10 @@ class _PdfBookScreenState extends State<PdfBookScreen>
       _currentLeftPaneTabIndex = _navTabIndex;
     }
 
-    _leftPaneTabController = TabController(
+    _leftPaneTabController = AppTabController(
       length: _leftPaneTabCount,
       vsync: this,
       initialIndex: _currentLeftPaneTabIndex,
-      animationDuration: AppMotion.tabSwitch,
     );
     // ה-listener נורה רק על שינוי, ובלי סימון מיידי סרגל החיפוש מושבת
     // (issue #1063). לשונית אוטומטית נסמכת ב-didChangeDependencies, שם ידוע הרוחב.
@@ -940,11 +940,10 @@ class _PdfBookScreenState extends State<PdfBookScreen>
       _hasBookmarks = has;
       final index = wasShowing ? _navTabIndex : previous.index + (has ? 1 : -1);
       previous.removeListener(_leftPaneTabControllerListener);
-      _leftPaneTabController = TabController(
+      _leftPaneTabController = AppTabController(
         length: _leftPaneTabCount,
         vsync: this,
         initialIndex: index.clamp(0, _leftPaneTabCount - 1),
-        animationDuration: AppMotion.tabSwitch,
       )..addListener(_leftPaneTabControllerListener);
       _currentLeftPaneTabIndex = _leftPaneTabController!.index;
       previous.dispose();
@@ -6802,54 +6801,20 @@ class _PdfBookScreenState extends State<PdfBookScreen>
     }
   }
 
-  Widget _buildLayoutModeDropdown(BuildContext context, PdfBookLoaded state) {
-    final isBookViewMode = state.layoutMode.isBookView;
-    final iconData = isBookViewMode
-        ? OtzariaIcons.book_open_medium_lines_24_regular
-        : OtzariaIcons.book_24_regular;
+  Widget _buildLayoutModeDropdown(BuildContext context, PdfBookLoaded state) =>
+      BookLayoutMenuButton(
+        mode: state.layoutMode,
+        onSelected: (layoutMode) {
+          _lockedSpreadStartPage = null;
 
-    return AppPopupMenuButton<PdfLayoutMode>(
-      tooltip: 'בחר מצב תצוגה',
-      iconData: iconData,
-      icon: Icon(iconData),
-      position: PopupMenuPosition.under,
-      onSelected: (layoutMode) {
-        if (layoutMode == state.layoutMode) return;
-        _lockedSpreadStartPage = null;
+          final settingsBloc = context.read<SettingsBloc>();
+          if (!settingsBloc.state.enablePerBookSettings) {
+            settingsBloc.add(UpdatePdfBookViewByDefault(layoutMode.isBookView));
+          }
 
-        final settingsBloc = context.read<SettingsBloc>();
-        if (!settingsBloc.state.enablePerBookSettings) {
-          settingsBloc.add(UpdatePdfBookViewByDefault(layoutMode.isBookView));
-        }
-
-        _bloc.add(pdf_events.SetLayoutMode(layoutMode));
-      },
-      initialValue: state.layoutMode,
-      entries: [
-        const AppMenuEntry(
-          value: PdfLayoutMode.regularView,
-          label: 'תצוגה רגילה',
-          icon: OtzariaIcons.book_24_regular,
-        ),
-        AppMenuEntry(
-          // בחירה חוזרת בתצוגת ספר משמרת את כיוון הזוגות שנבחר.
-          value: isBookViewMode ? state.layoutMode : PdfLayoutMode.bookView,
-          label: 'תצוגת ספר',
-          icon: OtzariaIcons.book_open_medium_lines_24_regular,
-        ),
-        if (isBookViewMode)
-          AppMenuEntry(
-            value: state.layoutMode.hasCoverPage
-                ? PdfLayoutMode.bookViewNoCover
-                : PdfLayoutMode.bookView,
-            label: state.layoutMode.hasCoverPage
-                ? 'היפוך כיוון: התחלת הספר מימין (ללא עמוד ריק)'
-                : 'היפוך כיוון: התחלת הספר משמאל (עם עמוד ריק)',
-            icon: FluentIcons.arrow_swap_24_regular,
-          ),
-      ],
-    );
-  }
+          _bloc.add(pdf_events.SetLayoutMode(layoutMode));
+        },
+      );
 }
 
 // ============================================================

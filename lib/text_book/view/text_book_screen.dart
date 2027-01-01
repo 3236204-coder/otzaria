@@ -84,6 +84,7 @@ import 'package:otzaria/tzurat_hadaf/models/daf_reader_actions.dart';
 import 'package:otzaria/tzurat_hadaf/models/daf_reader_geometry.dart';
 import 'package:otzaria/tzurat_hadaf/repository/talmud_daf_availability.dart';
 import 'package:otzaria/tzurat_hadaf/utils/talmud_daf_index_map.dart';
+import 'package:otzaria/tzurat_hadaf/view/daf_layout_action.dart';
 import 'package:otzaria/tzurat_hadaf/view/daf_toolbar_labels.dart';
 import 'package:otzaria/text_book/view/text_book_search_screen.dart';
 import 'package:otzaria/text_book/view/toc_navigator_screen.dart';
@@ -92,6 +93,7 @@ import 'package:otzaria/text_book/view/alt_toc_sidebar_view.dart';
 import 'package:otzaria/utils/navigation/open_book.dart';
 import 'package:otzaria/utils/file/page_converter.dart';
 import 'package:otzaria/utils/text/ref_helper.dart';
+import 'package:otzaria/book_common/view/partial_book_builder.dart';
 import 'package:otzaria/book_common/view/reader_book_title.dart';
 import 'package:otzaria/utils/text/text_manipulation.dart'
     show replaceHolyNames;
@@ -447,11 +449,10 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
         : _navTabIndex;
 
     // יוצרים את בקר הלשוניות עם האינדקס ההתחלתי שקבענו
-    tabController = TabController(
+    tabController = AppTabController(
       length: _tabCount,
       vsync: this,
       initialIndex: initialIndex,
-      animationDuration: AppMotion.tabSwitch,
     );
     tabController.addListener(_handleTabChange);
     // ה-listener נורה רק על שינוי, ובלי סימון מיידי סרגל החיפוש מושבת
@@ -687,11 +688,10 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
 
   void _replaceTabController(int index) {
     tabController.dispose();
-    tabController = TabController(
+    tabController = AppTabController(
       length: _tabCount,
       vsync: this,
       initialIndex: index.clamp(0, _tabCount - 1),
-      animationDuration: AppMotion.tabSwitch,
     );
     tabController.addListener(_handleTabChange);
     _syncSearchHostActiveTab();
@@ -751,7 +751,7 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
   void _focusActiveTabSearchField() {
     // במסך צר מיקוד יזום פותח את מקלדת המערכת על ספר שרק רצו לקרוא.
     if (!NavPanelSearch.isWide(context) ||
-        !TickerMode.valuesOf(context).enabled ||
+        !TickerMode.getValuesNotifier(context).value.enabled ||
         isContentCovered(context)) {
       return;
     }
@@ -1463,19 +1463,23 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
     // בכרטיסייה של נוסח חלופי הכותרת זהה לזו של הנוסח הראשי; שם המהדורה הוא מה
     // שמבחין ביניהן, ולכן הוא מוצג במקום שם המחבר.
     final versionTitle = state.book.versionDisplayTitle;
-    return ReaderBookTitle(
-      title: hideHolyNames(fullTitle),
-      bookTitle: hideHolyNames(state.book.title),
-      fillWidth: true,
-      subtitle: versionTitle == null
-          ? state.book.author
-          : 'נוסח: $versionTitle',
-      headings: displayHeadings == null
-          ? null
-          : [
-              if (fullTitle != displayReference) state.book.title,
-              ...displayHeadings,
-            ].map(hideHolyNames).toList(),
+    return PartialBookBuilder.reader(
+      state.book,
+      builder: (context, isPartial) => ReaderBookTitle(
+        isPartial: isPartial,
+        title: hideHolyNames(fullTitle),
+        bookTitle: hideHolyNames(state.book.title),
+        fillWidth: true,
+        subtitle: versionTitle == null
+            ? state.book.author
+            : 'נוסח: $versionTitle',
+        headings: displayHeadings == null
+            ? null
+            : [
+                if (fullTitle != displayReference) state.book.title,
+                ...displayHeadings,
+              ].map(hideHolyNames).toList(),
+      ),
     );
   }
 
@@ -2152,49 +2156,20 @@ class _TextBookViewerBlocState extends State<TextBookViewerBloc>
   List<ActionButtonData> _buildFixedPageActions(BuildContext context) {
     final commands = DafReaderCommands.forTab(widget.tab);
     final ready = commands?.ready == true;
-    final spreads = commands?.spreadsAllowed ?? true;
     final compact = AppDensity.of(context).isCompact;
-    String t(String hebrew) => context.settingsText(hebrew);
     return [
-      ActionButtonData.simple(
-        icon: FluentIcons.panel_right_24_regular,
-        tooltip: t(DafToolbarLabels.commentaryPane),
-        compact: compact,
-        actionId: ToolbarActionId.commentaryPane,
-        onPressed: () => widget.tab.toggleCommentatorsPaneNotifier.value++,
+      buildDafLayoutAction(
+        context,
+        layout: commands?.layout ?? DafBookLayout.single,
+        onSelected: (layout) => commands?.setLayout(layout),
+        spreadsAllowed: commands?.spreadsAllowed ?? true,
+        enabled: ready,
       ),
       buildBookViewFitAction(
         nextIsPage: commands?.nextFitIsPage ?? false,
         onPressed: ready ? commands!.toggleFit : null,
         compact: compact,
         translate: context.settingsText,
-      ),
-      ActionButtonData.split(
-        icon: FluentIcons.book_open_24_regular,
-        // בחלון צר הכפולות מבוטלות; התיאור מסביר למה במקום שינוי שקט.
-        tooltip: spreads
-            ? t(DafToolbarLabels.bookView)
-            : t(DafToolbarLabels.spreadsNeedWiderWindow),
-        onPressed: ready && spreads ? commands!.toggleBook : null,
-        compact: compact,
-        selected: commands != null && commands.layout != DafBookLayout.single,
-        actionId: ToolbarActionId.bookLayout,
-        menuItems: [
-          for (final layout in DafBookLayout.values)
-            ActionButtonData.simple(
-              icon: commands?.layout == layout
-                  ? FluentIcons.checkmark_24_regular
-                  : DafToolbarLabels.layoutIcon(layout),
-              tooltip: layout == DafBookLayout.single || spreads
-                  ? t(DafToolbarLabels.layout(layout))
-                  : '${t(DafToolbarLabels.layout(layout))} — '
-                        '${t(DafToolbarLabels.spreadsNeedWiderWindow)}',
-              onPressed: ready && (layout == DafBookLayout.single || spreads)
-                  ? () => commands!.setLayout(layout)
-                  : null,
-              compact: compact,
-            ),
-        ],
       ),
     ];
   }
